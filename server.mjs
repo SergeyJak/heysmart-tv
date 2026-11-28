@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-import { midnight as theme, backdrop, backgroundPng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
+import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
 const VERSION = '0.7.0';
 const SEARCH_TTL = 10 * 60 * 1000;
@@ -253,18 +253,30 @@ function channelPlaybackResponse(channel, base) {
 
 function livePanel(channel, programme, starred, playerUrl, hasPlaylist) {
   const name = safeText(channel.name);
-  const details = programme
-    ? name + '  ·  ' + tone('Сейчас в эфире', theme.accent) + '  ' + clock.format(programme.start) + '–' + clock.format(programme.stop)
-    : tone('Нет данных телепрограммы');
-  return {type:'pages', cache:false, reuse:false, transparent:2, pages:[{items:[
-    {id:'programme', type:'space', layout:'0,5,7,1', round:true, color:theme.panel,
-      headline:programme ? safeText(programme.title) : name, text:details, truncation:'headline|text', centration:'text'},
-    {id:'favorite', type:'default', layout:'7,5,3,1', round:true, color:theme.accentSurface, centration:'text', alignment:'center',
-      headline:starred ? '★ В избранном' : '☆ В избранное', focus:true, key:'yellow',
-      action:'execute:user:'+playerUrl},
-    ...(hasPlaylist ? [{id:'channels', type:'default', layout:'10,5,2,1', round:true, color:theme.utility,
-      centration:'text', alignment:'center', headline:'Каналы', key:'blue', action:'player:content'}] : [])
-  ]}]};
+  const airtime = programme
+    ? '   ·   ' + clock.format(programme.start) + '–' + clock.format(programme.stop)
+    : '';
+  const status = tone('●  В эфире', theme.accent) + airtime;
+  return {
+    type: 'pages', cache: false, reuse: false, transparent: 2,
+    underlay: {items: [{
+      type: 'space', layout: '0,2,12,4', offset: '-0.75,0,1.5,0.6667',
+      image: new URL('/msx/art/live-shade.png', playerUrl).href, imageFiller: 'cover', imageOverlay: 0
+    }]},
+    pages: [{items: [
+      {id: 'programme', type: 'space', layout: '0,4,7,2', offset: '0,0.33,0,0',
+        headline: '{str:#FFFFFF:' + (programme ? safeText(programme.title) : name) + '}',
+        text: programme ? status + '{br}' + tone(name) : status + '{br}' + tone('Нет данных телепрограммы'),
+        truncation: 'headline|text', centration: 'text'},
+      {id: 'favorite', type: 'default', layout: hasPlaylist ? '7,5,3,1' : '9,5,3,1',
+        round: true, color: starred ? theme.accentSurface : 'rgba(50,64,78,0.9)', centration: 'text', alignment: 'center',
+        headline: starred ? '★ В избранном' : '☆ В избранное', focus: true, key: 'yellow',
+        action: 'execute:user:' + playerUrl},
+      ...(hasPlaylist ? [{id: 'channels', type: 'default', layout: '10,5,2,1', round: true,
+        color: 'rgba(27,39,52,0.85)', centration: 'text', alignment: 'center',
+        headline: 'Каналы', key: 'blue', action: 'player:content'}] : [])
+    ]}]
+  };
 }
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
@@ -569,6 +581,10 @@ export function createServer(env = process.env) {
         return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      if (path === '/msx/art/live-shade.png') {
+        res.writeHead(200, {...headers, 'Content-Type':'image/png', 'Cache-Control':'public, max-age=86400'});
+        return res.end(playbackShadePng);
+      }
       if (path === '/msx/art/search-bg.png' || path === '/msx/art/midnight.png') {
         res.writeHead(200,{...headers,'Content-Type':'image/png','Cache-Control':'public, max-age=86400'});
         return res.end(backgroundPng);

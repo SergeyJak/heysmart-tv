@@ -49,17 +49,41 @@ function chunk(type,data) {
   len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(payload));
   return Buffer.concat([len,payload,crc]);
 }
+function encodePng(width, height, raw, alpha = false) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = alpha ? 6 : 2;
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a','hex'), chunk('IHDR',header),
+    chunk('IDAT',deflateSync(raw)), chunk('IEND',Buffer.alloc(0))
+  ]);
+}
+
 function makeBackdrop() {
-  const w=480,h=270,raw=Buffer.alloc((w*3+1)*h),ihdr=Buffer.alloc(13);
-  ihdr.writeUInt32BE(w); ihdr.writeUInt32BE(h,4); ihdr[8]=8; ihdr[9]=2;
+  const w=480,h=270,raw=Buffer.alloc((w*3+1)*h);
   for(let y=0;y<h;y++) for(let x=0;x<w;x++){
     const u=x/w,v=y/h,a=Math.exp(-((u-.15)**2*7+(v-.1)**2*8)),b=Math.exp(-((u-.95)**2*10+(v-.95)**2*10));
     const i=y*(w*3+1)+1+x*3;
     raw[i]=Math.round(9+4*a+11*b);raw[i+1]=Math.round(13+17*a+3*b);raw[i+2]=Math.round(21+15*a+15*b);
   }
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+  return encodePng(w,h,raw);
 }
 export const backgroundPng=makeBackdrop();
+
+function makePlaybackShade() {
+  const width = 432, height = 144;
+  const stride = 1 + width * 4;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const depth = y / (height - 1);
+    const opacity = Math.round(246 * (depth * depth * (3 - 2 * depth)));
+    raw.fill(Buffer.from([5, 9, 15, opacity]), y * stride + 1, (y + 1) * stride);
+  }
+  return encodePng(width, height, raw, true);
+}
+export const playbackShadePng = makePlaybackShade();
 
 // Keep the horizon and focal points inside the centre crop of both MSX cards.
 const liveScene = `
