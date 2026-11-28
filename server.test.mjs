@@ -317,3 +317,21 @@ test('native keyboard updates suggestions for Russian, English, numbers and pagi
     }
   }
 });
+
+test('search layout has no overlaps in all keyboard and result states', () => {
+  const base='https://example.test';
+  const channels=Array.from({length:10},(_,i)=>({name:'Cinema '+i,group:'Movies',url:base+'/channel/'+i}));
+  for(const mode of ['ru','en','num']) for(const query of ['','cin','none']) for(const recent of [[],['cin','news']]){
+    const page=nativeSearchPage(base,channels,{...newSearchState(),mode,query,recent});
+    assert.equal(page.background,base+'/msx/art/search-bg.png');
+    const layouts=page.pages[0].items.map(i=>i.layout.split(',').map(Number));
+    for(let i=0;i<layouts.length;i++){
+      const [x,y,w,h]=layouts[i];
+      assert.ok(x>=0&&y>=0&&x+w<=16&&y+h<=8);
+      for(let j=0;j<i;j++){
+        const [a,b,c,d]=layouts[j];
+        assert.ok(x+w<=a||a+c<=x||y+h<=b||b+d<=y);
+      }
+    }
+  }
+});
