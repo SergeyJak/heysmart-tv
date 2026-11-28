@@ -1,16 +1,18 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
+const SESSION_AGE = 180 * 24 * 60 * 60;
+const COOKIE = '__Secure-heysmart_tv';
 const art = {
-  background: '<rect width="960" height="540" fill="#0b1019"/><ellipse cx="790" cy="80" rx="420" ry="260" fill="url(#glow)" opacity=".5"/>',
+  background: '<rect width="960" height="540" fill="#0b1019"/>',
   tv: '<rect width="960" height="540" fill="#102332"/><ellipse cx="780" cy="100" rx="480" ry="390" fill="url(#glow)"/><g fill="none" stroke="#91e6f0" stroke-width="7" opacity=".8"><rect x="535" y="103" width="300" height="183" rx="24"/><path d="M600 321h170M685 286v35"/><path d="M650 154l90 41-90 45z" fill="#91e6f0" stroke="none"/></g>',
   filmix: '<rect width="960" height="540" fill="#211a30"/><ellipse cx="770" cy="100" rx="500" ry="400" fill="url(#glow)"/><g transform="translate(568 94) rotate(-10 135 100)" stroke="#e8c5ff" stroke-width="6" fill="none" opacity=".85"><rect x="0" y="65" width="274" height="175" rx="18"/><path d="M0 65V17h274v48M44 17l33 48m44-48 33 48m44-48 33 48"/><path d="M113 113l66 39-66 39z" fill="#e8c5ff" stroke="none"/></g>'
 };
 function artwork(name) {
-  const color = name === 'filmix' ? '#8052a8' : '#23627b';
+  const color = name === 'filmix' ? '#533a69' : '#204654';
   return '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><defs><radialGradient id="glow"><stop stop-color="' + color + '"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></radialGradient></defs>' + art[name] + '</svg>';
 }
 const card = (id, layout, title, color, action, extra = {}) =>
@@ -18,13 +20,13 @@ const card = (id, layout, title, color, action, extra = {}) =>
 
 export function home(base, filmixAction) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'МЕДИА • ДОМА',
-    background: base + '/msx/art/background.svg', transparent: true, cache: false,
+    background: base + '/msx/art/background.svg?v=3', transparent: false, cache: false,
     pages: [{ items: [
-      { id: 'intro', type: 'space', layout: '0,0,12,1', headline: 'Ваш вечер начинается здесь', text: 'Выберите, что посмотреть.' },
-      card('tv', '0,1,6,4', 'Телевидение', '#102332', 'content:' + base + '/msx/tv.json',
-        { image: base + '/msx/art/tv.svg', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир · Каналы', focus: true }),
+      { id: 'intro', type: 'space', layout: '0,0,12,1', headline: 'Что смотрим сегодня?', text: 'Прямой эфир и кино' },
+      card('tv', '0,1,6,4', 'Телевидение', '#102332', 'content:user:' + base + '/msx/tv.json',
+        { image: base + '/msx/art/tv.svg?v=3', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир · Каналы', focus: true }),
       card('filmix', '6,1,6,4', 'Filmix', '#211A30', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы · Сериалы' })
+        { image: base + '/msx/art/filmix.svg?v=3', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы · Сериалы' })
     ] }] };
 }
 
@@ -36,6 +38,13 @@ export function parseM3u(text) {
     if (line.startsWith('#EXTINF:')) {
       const m = line.match(/,(?=(?:[^"]*"[^"]*")*[^"]*$)(.*)$/);
       pending = { name: (m?.[1] || '').trim(), group: line.match(/group-title="([^"]*)"/i)?.[1] || 'Другие' };
+      const logo = line.match(/tvg-logo="([^"]*)"/i)?.[1];
+      if (logo) {
+        try {
+          const u = new URL(logo);
+          if (u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash && !/[{}|]/.test(logo)) pending.logo = u.href;
+        } catch { /* logos are optional */ }
+      }
     } else if (line && !line.startsWith('#')) {
       if (pending?.name) {
         try {
@@ -50,28 +59,35 @@ export function parseM3u(text) {
 }
 
 const safeText = value => value.replace(/[{}]/g, '').slice(0, 120);
-export function channelPage(channels, headline = 'Телевидение') {
-  return { type: 'pages', headline: safeText(headline), cache: false, extension: channels.length + ' каналов',
-    template: { type: 'default', layout: '0,0,3,2', color: 'msx-glass', icon: 'live-tv', iconSize: 'small', round: true },
-    items: channels.map((c, i) => ({ id: 'channel-' + i, title: safeText(c.name), titleFooter: safeText(c.group),
+const dark = base => base ? { background: base + '/msx/art/background.svg?v=3', transparent: false } : {};
+const groupColors = ['#193847','#302840','#26392e','#403127','#283349','#393044'];
+const groupPriority = ['кино','познавательные','новости','развлекательные','спорт','детские','музыка'];
+const groupRank = name => { const i = groupPriority.indexOf(name.toLowerCase()); return i < 0 ? (/взросл|adult|18\+/i.test(name) ? 100 : 50) : i; };
+export function channelPage(channels, headline = 'Телевидение', base) {
+  return { type: 'list', headline: safeText(headline), cache: false, extension: channels.length + ' каналов', ...dark(base),
+    template: { type: 'default', layout: '0,0,6,1', color: '#172330', round: true },
+    items: channels.map((c, i) => ({ id: 'channel-' + i, headline: safeText(c.name), text: String(i + 1).padStart(3,'0') + '  ·  LIVE',
+      ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: '#101820' } : {}),
       playerLabel: safeText(c.name), action: 'video:' + c.url })) };
 }
-export function catalog(channels, profile) {
+export function catalog(channels, profile, base, logout = false) {
   const groups = new Map();
   for (const c of channels) {
     if (!groups.has(c.group)) groups.set(c.group, []);
     groups.get(c.group).push(c);
   }
-  return { type: 'pages', headline: 'Телевидение · ' + safeText(profile), cache: false,
-    template: { type: 'default', layout: '0,0,4,2', color: 'msx-glass', round: true },
-    items: [...groups].sort(([a], [b]) => a.localeCompare(b, 'ru')).map(([group, entries], i) =>
-      ({ id: 'group-' + i, title: safeText(group), titleFooter: entries.length + ' каналов',
-        action: 'content:data', data: channelPage(entries, group) })) };
+  const items = [...groups].sort(([a], [b]) => groupRank(a) - groupRank(b) || a.localeCompare(b, 'ru')).map(([group, entries], i) =>
+      ({ id: 'group-' + i, headline: safeText(group), text: entries.length + ' каналов', color: groupColors[i % groupColors.length],
+        action: 'content:data', data: channelPage(entries, group, base) }));
+  if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', text: 'Выйти из текущего кабинета', color: '#272b32', action: 'execute:user:' + base + '/msx/logout' });
+  return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channels.length + ' каналов', ...dark(base),
+    template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },
+    items };
 }
 function accessPage(base, enabled) {
-  return { type: 'pages', headline: 'Телевидение', cache: false, pages: [{ items: [
+  return { type: 'pages', headline: 'Телевидение', cache: false, ...dark(base), pages: [{ items: [
     card('setup', '2,1,8,4', enabled ? 'Войти в семейный профиль' : 'IPTV пока не подключён', '#102332',
-      enabled ? 'execute:code:' + base + '/msx/access' : 'info:Настройте профиль на сервере',
+      enabled ? 'execute:code:user:' + base + '/msx/access' : 'info:Настройте профиль на сервере',
       { icon: 'lock', iconSize: 'large', focus: true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: '12 цифр', secret: true, clear: true } } : {}) })
   ] }] };
 }
@@ -104,16 +120,51 @@ export function createServer(env = process.env) {
   const filmix = parseFilmixAction(env.FILMIX_ACTION || (env.FILMIX_URL ? 'link:' + env.FILMIX_URL : null));
   if (env.TV_PLAYLIST_FILE) throw new Error('Private playlists require TV_PROFILES_FILE; legacy public catalog disabled');
   if (env.TV_PROFILES_FILE && base.protocol !== 'https:') throw new Error('Private profiles require HTTPS');
+  const sessionDir = env.TV_PROFILES_FILE ? env.TV_PROFILES_FILE + '.sessions' : null;
+  const allowedOrigin = env.MSX_ORIGIN || 'https://msx.benzac.de';
+  const hash = s => digest(s).toString('hex');
+  const identity = p => hash(JSON.stringify([p.name, p.playlist, p.code]));
+  const tokenFrom = req => {
+    const match = (req.headers.cookie || '').match(/(?:^|;\s*)__Secure-heysmart_tv=([0-9a-f]{64})(?:;|$)/);
+    return match?.[1] || null;
+  };
+  const cookie = (token, age) => COOKIE + '=' + token + '; Path=/msx/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=None';
+  const sessionPath = token => sessionDir + '/' + hash(token) + '.json';
+  const profiles = async () => {
+    const data = JSON.parse(await readFile(env.TV_PROFILES_FILE, 'utf8'));
+    if (!Array.isArray(data)) return [];
+    return data.filter(p => p && typeof p.code === 'string' && /^[0-9]{12}$/.test(p.code) && typeof p.playlist === 'string');
+  };
+  const getSession = async req => {
+    const token = tokenFrom(req);
+    if (!sessionDir || !token) return null;
+    try {
+      const entry = JSON.parse(await readFile(sessionPath(token), 'utf8'));
+      if (entry.expires <= Date.now()) { await unlink(sessionPath(token)).catch(() => {}); return null; }
+      return (await profiles()).find(p => identity(p) === entry.profile) || null;
+    } catch { return null; }
+  };
+  const loadCatalog = async profile => {
+    const channels = parseM3u(await readFile(profile.playlist, 'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0, 5000);
+    return channels.length ? catalog(channels, String(profile.name || 'Семья'), base.origin, true) : null;
+  };
   let windowStarted = 0, attempts = 0;
   const server = http.createServer(async (req, res) => {
     const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      'Access-Control-Allow-Origin': env.MSX_ORIGIN || 'https://msx.benzac.de' };
-    const send = (status, data) => {
-      res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+      'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Credentials': 'true', 'Vary': 'Origin' };
+    const send = (status, data, extra = {}) => {
+      res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8', ...extra });
       res.end(JSON.stringify(data));
     };
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
+      if (req.method === 'POST' && ['/msx/access','/msx/logout'].includes(path) && req.headers.origin && req.headers.origin !== allowedOrigin && req.headers.origin !== base.origin)
+        return send(403, { error: 'Origin not allowed' });
+      if (path === '/msx/logout' && req.method === 'POST') {
+        const token = tokenFrom(req);
+        if (sessionDir && token) await unlink(sessionPath(token)).catch(() => {});
+        return send(200, actionResponse('content:user:' + base.origin + '/msx/tv.json'), { 'Set-Cookie': cookie('', 0) });
+      }
       if (path === '/msx/access' && req.method === 'POST') {
         if (!env.TV_PROFILES_FILE) return send(200, actionResponse('error:IPTV пока не подключён'));
         const now = Date.now();
@@ -121,12 +172,16 @@ export function createServer(env = process.env) {
         if (++attempts > 12) return send(200, actionResponse('error:Слишком много попыток. Повторите позже.'));
         const code = await readCode(req);
         if (typeof code !== 'string' || !/^[0-9]{12}$/.test(code)) return send(200, actionResponse('error:Неверный код'));
-        const profiles = JSON.parse(await readFile(env.TV_PROFILES_FILE, 'utf8'));
-        const profile = Array.isArray(profiles) && profiles.find(p => typeof p.code === 'string' && /^[0-9]{12}$/.test(p.code) && timingSafeEqual(digest(p.code), digest(code)));
+        const profile = (await profiles()).find(p => timingSafeEqual(digest(p.code), digest(code)));
         if (!profile) return send(200, actionResponse('error:Неверный код'));
-        const channels = parseM3u(await readFile(profile.playlist, 'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0, 5000);
-        if (!channels.length) return send(200, actionResponse('error:Нет доступных каналов'));
-        return send(200, actionResponse('content:data', catalog(channels, String(profile.name || 'Семья'))));
+        const data = await loadCatalog(profile);
+        if (!data) return send(200, actionResponse('error:Нет доступных каналов'));
+        await mkdir(sessionDir, { recursive: true, mode: 0o700 });
+        const token = randomBytes(32).toString('hex');
+        await writeFile(sessionPath(token), JSON.stringify({ profile: identity(profile), expires: now + SESSION_AGE * 1000 }), { mode: 0o600, flag: 'wx' });
+        const old = tokenFrom(req);
+        if (old) await unlink(sessionPath(old)).catch(() => {});
+        return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const match = /^\/msx\/art\/(background|tv|filmix)\.svg$/.exec(path);
@@ -138,7 +193,14 @@ export function createServer(env = process.env) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
         case '/msx/home.json': return send(200, home(base.origin, filmix));
-        case '/msx/tv.json': return send(200, accessPage(base.origin, Boolean(env.TV_PROFILES_FILE)));
+        case '/msx/tv.json': {
+          const profile = await getSession(req);
+          if (profile) {
+            const data = await loadCatalog(profile);
+            if (data) return send(200, data);
+          }
+          return send(200, accessPage(base.origin, Boolean(env.TV_PROFILES_FILE)));
+        }
         default: return send(404, { error: 'Not found' });
       }
     } catch {
