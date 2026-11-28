@@ -8,11 +8,11 @@ import { home, parseM3u, channelPage, createServer, parseFilmixAction } from './
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
-  assert.equal(tiles.find(x => x.id === 'tv').action, 'content:https://example.test/msx/tv.json');
+  assert.equal(tiles.find(x => x.id === 'tv').action, 'content:user:https://example.test/msx/tv.json');
   assert.equal(tiles.find(x => x.id === 'filmix').action, 'menu:https://film.example.test/');
   assert.equal(tiles.filter(x => x.focus).length, 1);
   assert.equal(tiles.filter(x => x.action).length, 2);
-  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg');
+  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=3');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
 test('parse M3U attributes, commas and skip unsafe protocols', () => {
@@ -63,7 +63,7 @@ test('private access never exposes a catalog before code entry', async t => {
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
   const page = await (await fetch(base+'/msx/tv.json')).text();
-  assert.ok(page.includes('execute:code:'));
+  assert.ok(page.includes('execute:code:user:'));
   assert.ok(!page.includes('/secret/'));
   assert.equal((await fetch(base+'/msx/access?code=123456789012')).status,404);
   const submit = async code => (await (await fetch(base+'/msx/access',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:JSON.stringify({code})})).json()).response;
@@ -77,4 +77,43 @@ test('private access never exposes a catalog before code entry', async t => {
   assert.ok(!JSON.stringify(allowed).includes('external.test'));
   for(let i=0;i<10;i++) await submit('999999999999');
   assert.match((await submit('123456789012')).message,/Слишком много/);
+});
+
+test('remembered profile survives process restart and logout revokes it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'heysmart-session-'));
+  const playlist = join(dir,'test.m3u'), profiles = join(dir,'profiles.json');
+  await writeFile(playlist, '#EXTM3U\n#EXTINF:-1 group-title="Кино" tvg-logo="https://images.example.test/logo.png",Cinema\nhttps://example.test/private/live.m3u8\n');
+  await writeFile(profiles, JSON.stringify([{name:'Family',code:'123456789012',playlist}]));
+  const env = {PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles};
+  let server;
+  const stop = async () => { if (server?.listening) await new Promise(resolve=>server.close(resolve)); };
+  t.after(async()=>{await stop(); await rm(dir,{recursive:true,force:true});});
+  const start = async () => {
+    server = createServer(env); server.listen(0,'127.0.0.1'); await once(server,'listening');
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  let base = await start();
+  const login = await fetch(base+'/msx/access',{method:'POST',headers:{Origin:'https://msx.benzac.de'},body:JSON.stringify({code:'123456789012'})});
+  const header=login.headers.get('set-cookie');
+  assert.match(header,/HttpOnly; Secure; SameSite=None/);
+  assert.equal(login.headers.get('access-control-allow-credentials'),'true');
+  const cookie=header.split(';')[0];
+  assert.ok(!cookie.includes('123456789012'));
+  const content = (await login.json()).response.data.data;
+  assert.equal(content.items[0].data.items[0].image,'https://images.example.test/logo.png');
+  assert.equal(content.items[0].data.items[0].action,'video:https://example.test/private/live.m3u8');
+  await stop(); base=await start();
+  const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
+  assert.ok((await get(cookie)).includes('/private/live.m3u8'));
+  assert.ok(!(await get()).includes('/private/live.m3u8'));
+  assert.ok(!(await get('__Secure-heysmart_tv='+'a'.repeat(64))).includes('/private/live.m3u8'));
+  assert.equal((await fetch(base+'/msx/logout',{method:'POST',headers:{Cookie:cookie,Origin:'https://evil.example'}})).status,403);
+  assert.ok((await get(cookie)).includes('/private/live.m3u8'));
+  const logout=await fetch(base+'/msx/logout',{method:'POST',headers:{Cookie:cookie,Origin:'https://msx.benzac.de'}});
+  assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+  assert.ok(!(await get(cookie)).includes('/private/live.m3u8'));
+  const second=await fetch(base+'/msx/access',{method:'POST',body:JSON.stringify({code:'123456789012'})});
+  const secondCookie=second.headers.get('set-cookie').split(';')[0];
+  await writeFile(profiles,JSON.stringify([{name:'Family',code:'999999999999',playlist}]));
+  assert.ok(!(await get(secondCookie)).includes('/private/live.m3u8'));
 });
