@@ -47,6 +47,9 @@ test('HTTP routes and safe unconfigured default', async t => {
   assert.equal(tv.headers.get('cache-control'), 'no-store');
   assert.equal((await tv.json()).pages[0].items[0].id, 'setup');
   assert.equal((await fetch(base + '/msx/art/tv.svg')).headers.get('content-type'), 'image/svg+xml');
+  const playbackShade = await fetch(base + '/msx/art/live-shade.png');
+  assert.equal(playbackShade.headers.get('content-type'), 'image/png');
+  assert.equal(Buffer.from(await playbackShade.arrayBuffer())[25], 6); // RGBA PNG
   const searchBackground=await fetch(base+'/msx/art/search-bg.png');
   assert.equal(searchBackground.headers.get('content-type'),'image/png');
   assert.equal(Buffer.from(await searchBackground.arrayBuffer()).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
@@ -140,8 +143,8 @@ test('remembered profile survives process restart and logout revokes it', async 
   const getPanel = async suffix => (await (await fetch(base+panelPath+suffix,{headers:{Cookie:cookie}})).json()).pages[0].items;
   const panel = await getPanel('?list=1');
   assert.deepEqual(panel.map(item=>item.id),['programme','favorite','channels']);
-  assert.equal(panel[0].headline,'Ночной рейс');
-  assert.match(panel[0].text,/Cinema.*Сейчас в эфире/);
+  assert.equal(panel[0].headline,'{str:#FFFFFF:Ночной рейс}');
+  assert.match(panel[0].text,/В эфире.*Cinema/);
   assert.equal(panel[1].headline,'★ В избранном');
   assert.doesNotMatch(JSON.stringify(panel),/private\/live/);
   assert.equal((await post(panelPath,true)).data.action,'reload:content');
