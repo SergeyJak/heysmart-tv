@@ -1,35 +1,26 @@
 # HeySmart TV
 
-Private family media launcher for Media Station X (Samsung, LG, Android TV).
+Private family media launcher for Media Station X (Samsung, LG, Android TV). Node.js 22+, no third-party dependencies. Existing Tvtest gateway remains independent.
 
-The existing Tvtest gateway remains independent. No credentials, subscription URLs or private playlists belong in this public repository.
-
-## MVP
-
-Native MSX layout with large rounded TV and Filmix tiles, built-in remote focus and native playback for authorized M3U channels. No third-party dependencies. Requires Node.js 22+.
-
+## Run
 ```sh
-node server.mjs
 node --test
+node server.mjs
 ```
+On production set `PUBLIC_BASE_URL=https://tv.heysmart.lv`, bind to loopback and route `/msx/*` through existing Caddy. MSX start parameter: `tv.heysmart.lv`, HTTPS lock enabled. The home page is public and contains no private media URLs.
 
-For a TV on a trusted private LAN, replace the example IP with the computer's LAN address:
+## Filmix
+Set `FILMIX_ACTION` to the verified HTTPS action from the official Filmix MSX start descriptor (menu:, content: or link:). The launcher does not overwrite the MSX start parameter. No Filmix credentials belong in the repository. Actual descriptor and TV sign-in/back navigation need device testing. If the descriptor is a plugin action rather than a direct HTTPS URL, add targeted support after inspecting it.
 
-```sh
-HOST=0.0.0.0 PUBLIC_BASE_URL=http://192.168.1.10:8080 node server.mjs
+## Private IPTV
+Set `TV_PROFILES_FILE` to an absolute path outside the repo containing a JSON array of objects:
+```json
+[{"name":"Family","code":"<16 random hexadecimal characters>","playlist":"/absolute/private/playlist.m3u"}]
 ```
+Generate a separate code per profile with `openssl rand -hex 8`. Protect both files with chmod 600 and keep them readable only by the service user. Use authorized gateway-generated playlists containing HTTPS URLs on PUBLIC_BASE_URL's origin (other origins are filtered). Never use raw upstream provider URLs. The old TV_PLAYLIST_FILE flag is intentionally rejected to prevent publishing playlists by mistake.
 
-In Media Station X, Settings → Start Parameter → Setup, enter `192.168.1.10:8080`. See the [MSX docs](https://benzac-de.github.io/msx-knowledge-base/overview/quick-start-guide.html).
-
-Optional environment variables:
-- `FILMIX_URL`: verified HTTPS TV web app URL; the card opens it using MSX's link action. Actual Filmix launch and sign-in need device validation.
-- `TV_PLAYLIST_FILE`: absolute path to an authorized, private M3U export from Tvtest (outside the repo).
-- `TV_PRIVATE_NETWORK=1`: required when using a playlist file. This is an acknowledgement, not authentication. Only bind on a trusted LAN/firewalled network; never expose the playlist endpoints publicly. The MSX client receives playback URLs.
-- `MSX_ORIGIN`: override the CORS origin for a tested MSX client if needed; do not use a wildcard with private content.
-
-Start with a small authorized test playlist. No changes to the Tvtest gateway, no VPS deployment in this PR. Before public hosting add authenticated device pairing, per-profile access, and avoid exposing source credentials.
+TV → Television → Enter personal code. The server returns a categorized catalog only after a correct code via POST; no private URLs are returned by GET. Codes are not sent in URL queries. Global limit 12 attempts/minute, fail closed. This is preliminary access control, not persistent device pairing. An authorized MSX client necessarily receives gateway playback URLs and could retain them; revoke access in the gateway as well if needed. No public redistribution, do not commit actual codes or playlists.
 
 ## Next
-- Grouped channels, search, logos, EPG and favorites.
-- Device pairing and per-profile gateway access.
-- Playback recovery/telemetry and actual Samsung/LG/Android TV acceptance tests.
+- Confirm native artwork rendering, Filmix startup/back and authorized IPTV playback on actual TVs.
+- Persistent device pairing/revocation, EPG, favorites, search, client playback recovery/telemetry.
