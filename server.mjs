@@ -232,10 +232,29 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   }
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...backdrop(base),pages:[{items}]};
 }
+const channelPlayer = Object.freeze({
+  'control:type': 'extended',
+  'progress:color': theme.accent,
+  'button:content:key': 'blue'
+});
+
+function channelPlayback(channel) {
+  return {
+    action: 'video:' + channel.url,
+    playerLabel: safeText(channel.name),
+    properties: channelPlayer
+  };
+}
+
+function channelPlaybackResponse(channel) {
+  const { action, ...player } = channelPlayback(channel);
+  return actionResponse(action, player);
+}
+
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...dark(base),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
-    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:false, centration:'text', color: theme.surface, round: true },
+    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:true, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
       const id = channelId(c);
       const now = Date.now();
@@ -247,7 +266,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
         selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
-        playerLabel: safeText(c.name), action: 'video:' + c.url,
+        ...channelPlayback(c),
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
           {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id}
@@ -454,7 +473,7 @@ export function createServer(env = process.env) {
         if (query) state.recent=[query,...state.recent.filter(x=>x!==query)].slice(0,5);
         prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,30);
         saveState(profile,prefs);
-        return send(200,actionResponse('video:'+channel.url));
+        return send(200,channelPlaybackResponse(channel));
       }
       if (path === '/msx/search/start' && req.method === 'POST') {
         const profile = await getSession(req);
@@ -479,7 +498,7 @@ export function createServer(env = process.env) {
         }
         state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,30);
         saveState(profile,state);
-        return send(200,actionResponse('video:' + channel.url));
+        return send(200,channelPlaybackResponse(channel));
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
@@ -541,7 +560,7 @@ export function createServer(env = process.env) {
           const grant = requestUrl.searchParams.get('grant');
           const profile = grant ? await searchProfile(grant) : nativeProfile;
           const nativeAuthorized = nativeProfile && profile && identity(nativeProfile) === identity(profile);
-          const template={type:'default',layout:'0,0,6,1',decompress:true,round:true,centration:'text',enumerate:false,color:theme.surface};
+          const template={type:'default',layout:'0,0,6,1',decompress:true,round:true,centration:'text',enumerate:Boolean(nativeAuthorized),color:theme.surface};
           if (!profile) return send(200,{headline:'Поиск каналов',hint:'Откройте поиск заново из меню IPTV',template,items:[]});
           const query=(requestUrl.searchParams.get('input')||'').slice(0,100);
           const offset=Math.max(0,Math.min(5000,Number.parseInt(requestUrl.searchParams.get('offset')||'0',10)||0));

@@ -126,7 +126,9 @@ test('remembered profile survives process restart and logout revokes it', async 
   const post = async (path, authenticated) => (await (await fetch(base+path,{method:'POST',headers:authenticated?{Cookie:cookie}:{}})).json()).response;
   assert.equal((await post(favoritePath,false)).status,400);
   assert.equal((await post(favoritePath,true)).status,200);
-  assert.equal((await post(rememberPath,true)).data.action,group.data.items[0].action);
+  const remembered = (await post(rememberPath,true)).data;
+  assert.equal(remembered.action,group.data.items[0].action);
+  assert.deepEqual(remembered.data, {playerLabel:'Cinema', properties:group.data.items[0].properties});
   const searchPath = '/msx/search?input=Cinema&offset=0&limit=36';
   assert.equal((await (await fetch(base+searchPath)).json()).items.length,0);
   const found = await (await fetch(base+searchPath,{headers:{Cookie:cookie}})).json();
@@ -162,7 +164,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   }
   const result=(await ui()).find(i=>i.id==='result-0');
   assert.equal(result.headline.replace('★ ',''),'Cinema');
-  assert.equal((await invoke(result)).data.action,group.data.items[0].action);
+  assert.deepEqual((await invoke(result)).data, remembered);
   const fav=result.options.items[0];
   assert.equal((await invoke(fav)).data.action,'reload:content');
   assert.equal((await invoke(fav)).data.action,'reload:content');
@@ -263,6 +265,7 @@ test('single column, focused guide, progress and name search', () => {
   const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
   assert.equal(page.template.area,'0,0,6,6');
+  assert.equal(page.template.enumerate,true);
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
@@ -275,6 +278,9 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.overlay.items[0].image,undefined);
   assert.equal(page.overlay.items[0].color,'#101923');
   assert.equal(page.items[0].action,'video:'+channel.url);
+  assert.equal(page.items[0].properties['control:type'],'extended');
+  assert.equal(page.items[0].properties['progress:color'],page.items[0].progressColor);
+  assert.equal(page.items[0].properties['button:content:key'],'blue');
   assert.deepEqual(findChannels([channel,second],'КИНО hd'),[channel]);
   assert.deepEqual(findChannels([second],'первый'),[second]);
   assert.deepEqual(findChannels([second],'   '),[]);
