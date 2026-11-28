@@ -156,7 +156,8 @@ export function applySearchKey(state, op) {
     if (typeof value==='string') { state.query=value; state.offset=0; }
   } else if (/^key-\d{1,2}$/.test(op)) {
     const key=SEARCH_KEYS[state.mode]?.[Number(op.slice(4))];
-    if (key && state.query.length<60) { state.query+=key.toLowerCase(); state.offset=0; }
+    if (!key) return false;
+    if (state.query.length<60) { state.query+=key.toLowerCase(); state.offset=0; }
   } else return false;
   return true;
 }
@@ -393,11 +394,12 @@ export function createServer(env = process.env) {
         return res.end();
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
-        if (!await getSession(req)) return send(200,actionResponse('error:Откройте IPTV заново'));
+        const profile=await getSession(req);
+        if (!profile) return send(200,actionResponse('error:Откройте IPTV заново'));
         const state=searchState(req), op=requestUrl.searchParams.get('op') || '';
         if (!applySearchKey(state,op)) return send(200,actionResponse('error:Неизвестная клавиша'));
         if (op==='next') {
-          const total=findChannels(await loadChannels(await getSession(req)),state.query).length;
+          const total=findChannels(await loadChannels(profile),state.query).length;
           state.offset=Math.min(state.offset,Math.max(0,Math.floor((total-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE));
         }
         return send(200,actionResponse('reload:content'));
