@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { home, parseM3u, channelPage, createServer, parseFilmixAction } from './server.mjs';
+import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId } from './server.mjs';
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
@@ -19,7 +19,7 @@ test('parse M3U attributes, commas and skip unsafe protocols', () => {
   const list = parseM3u('#EXTM3U\r\n#EXTINF:-1 group-title="News, local",Channel, HD\r\nhttps://example.test/live.m3u8\r\n#EXTINF:-1,Bad\r\nfile:///tmp/test\r\n');
   assert.deepEqual(list, [{name:'Channel, HD',group:'News, local',url:'https://example.test/live.m3u8'}]);
   assert.equal(channelPage(list).items[0].action, 'video:https://example.test/live.m3u8');
-  assert.equal(channelPage([]).items.length, 0);
+  assert.equal(channelPage([]).items[0].id, 'empty');
 });
 test('reject private playlist without explicit private-network mode', () => {
   assert.throws(() => createServer({ TV_PLAYLIST_FILE: '/private/list.m3u' }), /Private playlists/);
@@ -73,7 +73,7 @@ test('private access never exposes a catalog before code entry', async t => {
   assert.ok(!JSON.stringify(denied).includes('/secret/'));
   const allowed = await submit('123456789012');
   assert.equal(allowed.data.action,'content:data');
-  assert.equal(allowed.data.data.items[0].data.items[0].action,'video:https://example.test/secret/live.m3u8');
+  assert.equal(allowed.data.data.items.find(x=>x.id.startsWith('group-')).data.items[0].action,'video:https://example.test/secret/live.m3u8');
   assert.ok(!JSON.stringify(allowed).includes('external.test'));
   for(let i=0;i<10;i++) await submit('999999999999');
   assert.match((await submit('123456789012')).message,/Слишком много/);
@@ -100,8 +100,8 @@ test('remembered profile survives process restart and logout revokes it', async 
   const cookie=header.split(';')[0];
   assert.ok(!cookie.includes('123456789012'));
   const content = (await login.json()).response.data.data;
-  assert.equal(content.items[0].data.items[0].image,'https://images.example.test/logo.png');
-  assert.equal(content.items[0].data.items[0].action,'video:https://example.test/private/live.m3u8');
+  assert.equal(content.items.find(x=>x.id.startsWith('group-')).data.items[0].image,'https://images.example.test/logo.png');
+  assert.equal(content.items.find(x=>x.id.startsWith('group-')).data.items[0].action,'video:https://example.test/private/live.m3u8');
   await stop(); base=await start();
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
   assert.ok((await get(cookie)).includes('/private/live.m3u8'));
@@ -116,4 +116,15 @@ test('remembered profile survives process restart and logout revokes it', async 
   const secondCookie=second.headers.get('set-cookie').split(';')[0];
   await writeFile(profiles,JSON.stringify([{name:'Family',code:'999999999999',playlist}]));
   assert.ok(!(await get(secondCookie)).includes('/private/live.m3u8'));
+});
+
+test('guide matches channel ids and programme boundaries', () => {
+  const now=10000;
+  const programme={title:'News',start:9000,stop:11000};
+  assert.deepEqual(currentProgram({abc:[programme]},'abc',now),programme);
+  assert.equal(currentProgram({abc:[programme]},'abc',11000),null);
+  assert.equal(currentProgram({abc:[programme]},'other',now),null);
+  const channel=parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="abc",Test\nhttps://example.test/a.m3u8\n')[0];
+  assert.equal(channel.tvgId,'abc');
+  assert.match(channelId(channel),/^[a-f0-9]{32}$/);
 });
