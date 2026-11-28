@@ -72,11 +72,11 @@ function accessPage(base, enabled) {
   return { type: 'pages', headline: 'Телевидение', cache: false, pages: [{ items: [
     card('setup', '2,1,8,4', enabled ? 'Войти в семейный профиль' : 'IPTV пока не подключён', '#102332',
       enabled ? 'execute:code:' + base + '/msx/access' : 'info:Настройте профиль на сервере',
-      { icon: 'lock', iconSize: 'large', focus: true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: 'Персональный код', secret: true } } : {}) })
+      { icon: 'lock', iconSize: 'large', focus: true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: '12 цифр', secret: true, clear: true } } : {}) })
   ] }] };
 }
 const digest = s => createHash('sha256').update(s).digest();
-const actionResponse = (action, data) => ({ response: { status: 200, data: { action, ...(data ? { data } : {}) } } });
+const actionResponse = (action, data) => action.startsWith('error:') ? { response: { status: 400, message: action.slice(6), data: null } } : { response: { status: 200, data: { action, ...(data ? { data } : {}) } } };
 export function parseFilmixAction(value) {
   if (!value) return null;
   const match = /^(menu|content|link):(https:\/\/[^\s{}|]+)$/.exec(value);
@@ -120,9 +120,9 @@ export function createServer(env = process.env) {
         if (now - windowStarted >= 60000) { windowStarted = now; attempts = 0; }
         if (++attempts > 12) return send(200, actionResponse('error:Слишком много попыток. Повторите позже.'));
         const code = await readCode(req);
-        if (typeof code !== 'string' || !/^[0-9a-f]{16}$/i.test(code)) return send(200, actionResponse('error:Неверный код'));
+        if (typeof code !== 'string' || !/^[0-9]{12}$/.test(code)) return send(200, actionResponse('error:Неверный код'));
         const profiles = JSON.parse(await readFile(env.TV_PROFILES_FILE, 'utf8'));
-        const profile = Array.isArray(profiles) && profiles.find(p => typeof p.code === 'string' && /^[0-9a-f]{16}$/i.test(p.code) && timingSafeEqual(digest(p.code.toLowerCase()), digest(code.toLowerCase())));
+        const profile = Array.isArray(profiles) && profiles.find(p => typeof p.code === 'string' && /^[0-9]{12}$/.test(p.code) && timingSafeEqual(digest(p.code), digest(code)));
         if (!profile) return send(200, actionResponse('error:Неверный код'));
         const channels = parseM3u(await readFile(profile.playlist, 'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0, 5000);
         if (!channels.length) return send(200, actionResponse('error:Нет доступных каналов'));
