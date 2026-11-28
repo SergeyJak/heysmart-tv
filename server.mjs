@@ -10,11 +10,11 @@ export function home(base, filmix) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'ДОМАШНИЙ КИНОЗАЛ',
     pages: [{ items: [
       { id: 'intro', type: 'space', layout: '0,0,12,1', headline: 'Что смотрим сегодня?', text: 'Выберите сервис с помощью пульта.' },
-      tile('tv', '0,1,6,4', 'Телевидение', 'live-tv', 'msx-blue', 'content:' + base + '/msx/tv.json',
+      tile('tv', '0,1,6,4', 'Телевидение', 'live-tv', '#174A69', 'content:' + base + '/msx/tv.json',
         { titleFooter: 'Прямой эфир · Каналы', focus: true }),
-      tile('filmix', '6,1,6,4', 'Filmix', 'movie', 'msx-purple', filmix ? 'link:' + filmix : 'info:Укажите FILMIX_URL на сервере',
+      tile('filmix', '6,1,6,4', 'Filmix', 'movie', '#49356C', filmix ? 'link:' + filmix : 'info:Укажите FILMIX_URL на сервере',
         { titleFooter: 'Фильмы · Сериалы' }),
-      { id: 'help', type: 'button', layout: '0,5,12,1', label: 'О приложении', icon: 'info-outline',
+      { id: 'help', type: 'button', layout: '0,5,12,1', label: 'О приложении', icon: 'info-outline', iconSize: 'small',
         action: 'info:HeySmart TV ' + VERSION + ' · OK — открыть, Back — назад' }
     ] }] };
 }
@@ -61,7 +61,7 @@ export function createServer(env = process.env) {
   return http.createServer(async (req, res) => {
     const send = (status, data) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
+        'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': env.MSX_ORIGIN || 'https://msx.benzac.de' });
       res.end(JSON.stringify(data));
     };
     if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
