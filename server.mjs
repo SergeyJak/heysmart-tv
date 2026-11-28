@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
+const SEARCH_BACKGROUND = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkCAIAAAC2bqvFAAAAYElEQVR42u3PMQqAMAwF0Hwnwcn7X9ZBqaTdBeH9oS1Jm/KyH2e15F4yzk85rf02py3TqPT+uJPq9fV9H5Xlq6pKstXPAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPB1Li9/AI0ybP2qAAAAAElFTkSuQmCC','base64');
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -137,7 +138,7 @@ export function findChannels(channels, query) {
 function searchAction(base, grant) {
   return 'content:request:interaction:' + base + '/msx/search?grant=' + grant + '&input={INPUT}&offset={OFFSET}&limit={LIMIT}&credentials|search:2|ru|Поиск каналов|||Введите название канала|Название|36@https://msx.benzac.de/interaction/input.html';
 }
-const SEARCH_UI_PAGE = 6;
+const SEARCH_UI_PAGE = 3;
 const SEARCH_KEYS = {
   ru: Array.from('ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ'),
   en: Array.from('QWERTYUIOPASDFGHJKLZXCVBNM'),
@@ -164,44 +165,45 @@ export function applySearchKey(state, op) {
 export function nativeSearchPage(base, channels, state, extras = {state:{favorites:[],recent:[]},guide:{}}) {
   const items = [];
   const keyAction = op => 'execute:user:' + base + '/msx/search/ui/key?op=' + op;
-  const button = (id,layout,label,action,extra={}) => ({id,type:'button',layout,label,round:true,color:'msx-black',enumerate:false,action,...extra});
+  const button = (id,layout,label,action,extra={}) => ({id,type:'default',layout,headline:label,alignment:'center',centration:'text',round:true,color:'msx-black',enumerate:false,action,...extra});
   const label = (id,layout,headline,text) => ({id,type:'space',layout,headline,text,color:'msx-black',round:true});
   const query=state.query.trim();
   const matches=findChannels(channels,query);
   const resultCount=matches.length;
   const maxOffset=Math.max(0,Math.floor((resultCount-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE);
   const offset=Math.min(state.offset,maxOffset);
-  items.push(label('search-field','0,0,16,1',query || 'Введите название канала',query ? 'Найдено: '+resultCount : 'Поиск обновляется после каждой буквы'));
-  SEARCH_KEYS[state.mode].forEach((key,i)=>items.push(button('key-'+i,(i%8)+','+(1+Math.floor(i/8))+',1,1',key,keyAction('key-'+i))));
-  items.push(button('language','0,6,2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'msx-blue'}));
-  items.push(button('space','2,6,4,1','Пробел',keyAction('space')));
-  items.push(button('delete','6,6,2,1','⌫',keyAction('delete')));
-  items.push(button('clear','0,7,3,1','Очистить',keyAction('clear')));
-  items.push(button('legacy','3,7,3,1','Другой ввод','execute:user:'+base+'/msx/search/start'));
-  items.push(button('back','6,7,2,1','Назад','back'));
+  items.push({...label('search-field','0,0,12,1',query || 'Введите название канала',''),centration:'text',truncation:'headline'});
+  items.push({...label('result-count','12,0,4,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text',alignment:'center'});
+  SEARCH_KEYS[state.mode].forEach((key,i)=>items.push(button('key-'+i,(i%9)+','+(1+Math.floor(i/9))+',1,1',key,keyAction('key-'+i))));
+  items.push(button('language','0,5,2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'msx-blue'}));
+  items.push(button('space','2,5,4,1','Пробел',keyAction('space')));
+  items.push(button('delete','6,5,3,1','Стереть',keyAction('delete')));
+  items.push(button('clear','0,6,3,1','Очистить',keyAction('clear')));
+  items.push(button('legacy','3,6,3,1','Другой ввод','execute:user:'+base+'/msx/search/start'));
+  items.push(button('back','6,6,3,1','Назад','back'));
   if (query) {
     matches.slice(offset,offset+SEARCH_UI_PAGE).forEach((c,i)=>{
       const id=channelId(c), starred=extras.state.favorites.includes(id), programme=currentProgram(extras.guide,c.tvgId);
-      items.push({id:'result-'+i,type:'default',layout:'8,'+(1+i)+',8,1',round:true,color:'msx-black',
+      items.push({id:'result-'+i,type:'default',layout:'9,'+(1+2*i)+',7,2',round:true,color:'msx-black',
         headline:(starred?'★ ':'')+safeText(c.name),text:programme?safeText(programme.title)+' · до '+clock.format(programme.stop):safeText(c.group),
-        truncation:'headline',action:'execute:user:'+base+'/msx/search/ui/pick/'+id,
-        options:{items:[button('favorite','0,0,8,1',starred?'Убрать из избранного':'В избранное','execute:user:'+base+'/msx/search/ui/favorite/'+id,{key:'yellow'})]}});
+        centration:'text',truncation:'headline|text',action:'execute:user:'+base+'/msx/search/ui/pick/'+id,
+        options:{items:[{type:'button',id:'favorite',layout:'0,0,8,1',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:'+base+'/msx/search/ui/favorite/'+id,key:'yellow'}]}});
     });
-    if (!resultCount) items.push(label('empty-results','8,1,8,3','Ничего не найдено','Попробуйте другое написание или часть названия.'));
+    if (!resultCount) items.push(label('empty-results','9,1,7,3','Ничего не найдено','Попробуйте другое написание или часть названия.'));
   } else {
     if (state.recent.length) {
-      items.push(label('recent-title','8,1,8,1','Недавние запросы','Выберите, чтобы повторить'));
-      state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'8,'+(2+i)+',8,1',safeText(value),keyAction('recent-'+i))));
+      items.push(({...label('recent-title','9,1,7,1','Недавние запросы',''),centration:'text'}));
+      state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'9,'+(2+i)+',7,1',safeText(value),keyAction('recent-'+i))));
     } else {
       items.push(label('search-help','8,1,8,3','Найдите любимый канал','Начните вводить название. Результаты появятся здесь.'));
     }
   }
   if (query && resultCount>SEARCH_UI_PAGE) {
-    items.push(button('prev','8,7,3,1','‹',keyAction('prev'),{enable:offset>0}));
-    items.push(label('page-count','11,7,2,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''));
+    items.push(button('prev','9,7,2,1','‹',keyAction('prev'),{enable:offset>0}));
+    items.push(({...label('page-count','11,7,2,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''),centration:'text',alignment:'center'}));
     items.push(button('next','13,7,3,1','›',keyAction('next'),{enable:offset<maxOffset}));
   }
-  return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...dark(base),pages:[{items}]};
+  return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',background:base+'/msx/art/search-bg.png',transparent:2,pages:[{items}]};
 }
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   return { type: 'list', headline: safeText(headline), cache: false, extension: channels.length + ' каналов', ...dark(base),
@@ -475,6 +477,10 @@ export function createServer(env = process.env) {
         return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      if (path === '/msx/art/search-bg.png') {
+        res.writeHead(200,{...headers,'Content-Type':'image/png','Cache-Control':'public, max-age=86400'});
+        return res.end(SEARCH_BACKGROUND);
+      }
       const match = /^\/msx\/art\/(background|row|panel|tv|filmix|category-[0-5])\.svg$/.exec(path);
       if (match) {
         res.writeHead(200, { ...headers, 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600', 'Content-Security-Policy': "default-src 'none'" });
