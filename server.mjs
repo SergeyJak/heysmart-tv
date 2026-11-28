@@ -195,13 +195,13 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
       items.push(({...label('recent-title','9,1,7,1','Недавние запросы',''),centration:'text'}));
       state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'9,'+(2+i)+',7,1',safeText(value),keyAction('recent-'+i))));
     } else {
-      items.push(label('search-help','8,1,8,3','Найдите любимый канал','Начните вводить название. Результаты появятся здесь.'));
+      items.push(label('search-help','9,1,7,3','Найдите любимый канал','Начните вводить название. Результаты появятся здесь.'));
     }
   }
   if (query && resultCount>SEARCH_UI_PAGE) {
     items.push(button('prev','9,7,2,1','‹',keyAction('prev'),{enable:offset>0}));
     items.push(({...label('page-count','11,7,2,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''),centration:'text',alignment:'center'}));
-    items.push(button('next','13,7,3,1','›',keyAction('next'),{enable:offset<maxOffset}));
+    items.push(button('next','13,7,3,1','Далее',keyAction('next'),{enable:offset<maxOffset}));
   }
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',background:base+'/msx/art/search-bg.png',transparent:2,pages:[{items}]};
 }
