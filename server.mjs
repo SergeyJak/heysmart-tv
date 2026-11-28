@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-import { midnight as theme, backdrop, backgroundPng, heroArt, effectsAction, noEffectsAction, tone, categoryIcon } from './theme.mjs';
+import { midnight as theme, backdrop, backgroundPng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
 const VERSION = '0.7.0';
 const SEARCH_TTL = 10 * 60 * 1000;
@@ -20,11 +20,7 @@ const art = {
 };
 function artwork(name) {
   if (name === 'tv' || name === 'filmix') return heroArt(name);
-  if (name.startsWith('category-')) {
-    const colors=['#174657','#45375c','#23584c','#65452f','#293f68','#57354e'];
-    const color=colors[Number(name.slice(-1))];
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#111923"/><stop offset="1" stop-color="'+color+'"/></linearGradient></defs><rect width="960" height="540" fill="url(#g)"/><g fill="none" stroke="#fff" opacity=".12" stroke-width="3"><circle cx="840" cy="400" r="235"/><circle cx="840" cy="400" r="170"/><circle cx="840" cy="400" r="100"/></g></svg>';
-  }
+  if (name.startsWith('category-')) return genreArt(Number(name.slice(-1)));
   const color = name === 'filmix' ? '#533a69' : '#204654';
   return '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><defs><radialGradient id="glow"><stop stop-color="' + color + '"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></radialGradient></defs>' + art[name] + '</svg>';
 }
@@ -136,6 +132,11 @@ export function currentProgram(guide, id, now = Date.now()) {
   return guide[id].find(p => validProgramme(p) && p.start <= now && now < p.stop) || null;
 }
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Europe/Riga'});
+const channelForms = new Intl.PluralRules('ru');
+function channelCount(count) {
+  const form = {one:'канал', few:'канала', many:'каналов'};
+  return count + ' ' + (form[channelForms.select(count)] || 'каналов');
+}
 export function guidePreview(channel, guide, now = Date.now()) {
   const programmes = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) && Array.isArray(guide[channel.tvgId]) ? guide[channel.tvgId] : [];
   const entries = programmes.filter(p=>validProgramme(p) && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
@@ -187,8 +188,8 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   const resultCount=matches.length;
   const maxOffset=Math.max(0,Math.floor((resultCount-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE);
   const offset=Math.min(state.offset,maxOffset);
-  items.push({...label('search-field','0,0,9,1',query || 'Введите название канала',''),centration:'text',truncation:'headline'});
-  items.push({...label('search-count','9,0,7,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text'});
+  items.push({...label('search-field','0,0,9,1',query || 'Введите название канала',''),color:theme.accentSurface,centration:'text',truncation:'headline'});
+  items.push({...label('search-count','9,0,7,1',query?channelCount(resultCount):'Результаты поиска',''),centration:'text'});
   const rows = SEARCH_ROWS[state.mode];
   let keyIndex = 0;
   rows.forEach((row, y) => {
@@ -211,7 +212,7 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
     matches.slice(offset,offset+SEARCH_UI_PAGE).forEach((c,i)=>{
       const id=channelId(c), starred=extras.state.favorites.includes(id), programme=currentProgram(extras.guide,c.tvgId);
       items.push({id:'result-'+i,type:'default',layout:'9,'+(1+2*i)+',7,2',round:true,color:theme.surface,
-        headline:(starred?'★ ':'')+safeText(c.name),text:programme?safeText(programme.title)+' · до '+clock.format(programme.stop):safeText(c.group),
+        headline:(starred?'★ ':'')+safeText(c.name),text:programme?tone(clock.format(programme.start),theme.accent)+'  '+safeText(programme.title):safeText(c.group),
         centration:'text',truncation:'headline|text',action:'execute:user:'+base+'/msx/search/ui/pick/'+id,
         options:{items:[{type:'button',id:'favorite',layout:'0,0,8,1',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:'+base+'/msx/search/ui/favorite/'+id,key:'yellow'}]}});
     });
@@ -232,16 +233,16 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...backdrop(base),pages:[{items}]};
 }
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
-  return { type: 'list', headline: safeText(headline), cache: false, extension: channels.length + ' каналов', ...dark(base),
-    navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
-    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', color: theme.surface, round: true },
+  return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...dark(base),
+    navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
+    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:false, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
       const id = channelId(c);
       const now = Date.now();
       const programme = currentProgram(extras?.guide, c.tvgId, now);
       const starred = extras?.state.favorites.includes(id);
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
-        text: programme ? safeText(programme.title) + ' · до ' + clock.format(programme.stop) : 'Нет данных EPG',
+        text: programme ? tone(clock.format(programme.start),theme.accent) + '  ' + safeText(programme.title) : safeText(c.group || 'Телепрограмма недоступна'),
         truncation:'headline|text',
         selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
@@ -252,7 +253,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
           {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id}
         ] } } : {})
       };
-    }) : [{id:'empty',headline:'Пока здесь пусто',text:'Добавьте канал через меню',type:'space'}] };
+    }) : [{id:'empty',headline:'Пока здесь пусто',text:headline==='Избранное'?'Выберите канал и откройте его меню.':headline==='Последние'?'Выберите «Смотреть и запомнить» в меню канала.':'Каналы появятся после обновления списка.',type:'space'}] };
 }
 export function catalog(channels, profile, base, logout = false, extras) {
   const groups = new Map();
@@ -260,27 +261,32 @@ export function catalog(channels, profile, base, logout = false, extras) {
     if (!groups.has(c.group)) groups.set(c.group, []);
     groups.get(c.group).push(c);
   }
-  const items = [...groups].sort(([a], [b]) => groupRank(a) - groupRank(b) || a.localeCompare(b, 'ru')).map(([group, entries], i) =>
-      ({ id: 'group-' + i, headline: safeText(group), text: entries.length + ' каналов', color: theme.surface, icon:categoryIcon(groupRank(group)),iconSize:'medium', action: 'content:data', data: channelPage(entries, group, base, extras) }));
+  const items = [...groups].sort(([a], [b]) => groupRank(a) - groupRank(b) || a.localeCompare(b, 'ru')).map(([group, entries], i) => {
+    const rank = groupRank(group);
+    return card('group-' + i, '0,0,4,2', safeText(group), theme.surface, 'content:data', {
+      ...(base ? {image:base + '/msx/art/category-' + (rank < 7 ? rank : 7) + '.svg?v=2', imageFiller:'cover', imageOverlay:1, titleFooter:channelCount(entries.length)} : {headline:safeText(group), text:channelCount(entries.length)}),
+      data:channelPage(entries, group, base, extras)
+    });
+  });
   if (extras && base) {
     const byId = new Map(channels.map(c => [channelId(c), c]));
     const select = ids => ids.map(id=>byId.get(id)).filter(Boolean);
     for (const [id, name, ids, color] of [['recent','Последние',extras.state.recent,theme.surface],['favorites','Избранное',extras.state.favorites,theme.surface]].reverse()) {
       const selected = select(ids);
-      items.unshift({id,headline:name,text:selected.length+' каналов',color,icon:id==='recent'?'history':'star',action:'content:data',data:channelPage(selected,name,base,extras)});
+      items.unshift({id,headline:name,text:tone(channelCount(selected.length)),layout:'0,0,4,1',centration:'text',color,action:'content:data',data:channelPage(selected,name,base,extras)});
     }
   }
-  if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:'По названию',icon:'search',color:theme.accentSurface,action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
-  if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', text: 'Выйти из текущего кабинета', color: theme.utility, action: 'execute:user:' + base + '/msx/logout' });
-  return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channels.length + ' каналов', ...dark(base),
+  if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:tone('По названию канала'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
+  if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', layout:'0,0,4,1', centration:'text', color: theme.utility, action: 'execute:user:' + base + '/msx/logout' });
+  return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channelCount(channels.length), ...dark(base),
     template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },
     items };
 }
 function accessPage(base, enabled) {
   return { type: 'pages', headline: 'Телевидение', cache: false, ...dark(base), pages: [{ items: [
-    card('setup', '2,1,8,4', enabled ? 'Войти в семейный профиль' : 'IPTV пока не подключён', theme.surface,
+    card('setup', '0,0,12,5', enabled ? 'Войти в семейный профиль' : 'IPTV пока не подключён', theme.surface,
       enabled ? 'execute:code:user:' + base + '/msx/access' : 'info:Настройте профиль на сервере',
-      { icon: 'lock', iconSize: 'large', focus: true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: '12 цифр', secret: true, clear: true } } : {}) })
+      { image:base+'/msx/art/tv.svg?v=8',imageFiller:'cover',imageOverlay:1,titleFooter:enabled?'Введите 12-значный код доступа':'Настройте семейный профиль на сервере',focus:true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: '12 цифр', secret: true, clear: true } } : {}) })
   ] }] };
 }
 const digest = s => createHash('sha256').update(s).digest();
@@ -505,7 +511,7 @@ export function createServer(env = process.env) {
         res.writeHead(200,{...headers,'Content-Type':'image/png','Cache-Control':'public, max-age=86400'});
         return res.end(backgroundPng);
       }
-      const match = /^\/msx\/art\/(background|row|panel|tv|filmix|category-[0-5])\.svg$/.exec(path);
+      const match = /^\/msx\/art\/(background|row|panel|tv|filmix|category-[0-7])\.svg$/.exec(path);
       if (match) {
         res.writeHead(200, { ...headers, 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600', 'Content-Security-Policy': "default-src 'none'" });
         return res.end(artwork(match[1]));
@@ -535,7 +541,7 @@ export function createServer(env = process.env) {
           const grant = requestUrl.searchParams.get('grant');
           const profile = grant ? await searchProfile(grant) : nativeProfile;
           const nativeAuthorized = nativeProfile && profile && identity(nativeProfile) === identity(profile);
-          const template={type:'default',layout:'0,0,6,1',decompress:true,color:'#172330'};
+          const template={type:'default',layout:'0,0,6,1',decompress:true,round:true,centration:'text',enumerate:false,color:theme.surface};
           if (!profile) return send(200,{headline:'Поиск каналов',hint:'Откройте поиск заново из меню IPTV',template,items:[]});
           const query=(requestUrl.searchParams.get('input')||'').slice(0,100);
           const offset=Math.max(0,Math.min(5000,Number.parseInt(requestUrl.searchParams.get('offset')||'0',10)||0));

@@ -8,7 +8,28 @@ export const midnight = Object.freeze({
 export const backdrop = base => base ? {background:base+'/msx/art/midnight.png?v=1',transparent:2} : {};
 export const effectsAction = '[settings:rounded_style:1|settings:animate:2|settings:visual_execution:1|success:Плавные эффекты включены]';
 export const noEffectsAction = '[settings:animate:0|settings:visual_execution:0|success:Анимация отключена]';
-export const categoryIcon = rank => ['movie','school','public','theaters','sports-soccer','child-care','music-note'][rank] || 'live-tv';
+// Genre covers share a horizon, a light source and a dark foreground for the native title.
+const genres = [
+  ['#332746','#926584','#efbfaa','<path d="m-62-58 132 58-132 58z"/>'],
+  ['#133742','#447e80','#a8dcc6','<circle r="55"/><ellipse rx="100" ry="23" transform="rotate(-30)"/>'],
+  ['#1d3146','#52768b','#a6d2dc','<circle r="68"/><ellipse rx="32" ry="68"/><path d="M-66 0H66m-117-42q51 26 102 0m-102 84q51-26 102 0"/>'],
+  ['#342741','#906381','#ecc1ce','<path d="m0-74 20 49 55 6-42 36 11 54L0 42l-44 29 11-54-42-36 55-6z"/>'],
+  ['#163a3c','#467b69','#caf1b5','<path d="m-87 50 70-100 27 39 25-37 61 98z"/>'],
+  ['#413347','#ad786c','#ffddaf','<circle r="40"/><path d="M0-83v15m0 136v15m-83-83h15m136 0h15M-58-58l11 11m94 94 11 11M58-58 47-47m-94 94-11 11"/>'],
+  ['#282746','#726393','#d9c6fb','<path d="M-76-20v40m25-66v92m26-65v38M0-68V68m26-110v84m25-67v50m25-36v22"/>'],
+  ['#193342','#456777','#b3d6d7','<rect x="-78" y="-52" width="156" height="96" rx="14"/><path d="M-34 65h68M0 44v21"/>']
+];
+export function genreArt(index) {
+  const [dark, light, ink, glyph] = genres[index] || genres[7];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+    <defs><linearGradient id="sky" x2="1" y2=".7"><stop stop-color="${dark}"/><stop offset="1" stop-color="${light}"/></linearGradient></defs>
+    <rect width="960" height="540" fill="url(#sky)"/>
+    <circle cx="710" cy="206" r="139" fill="none" stroke="${ink}" opacity=".17" stroke-width="2"/>
+    <g transform="translate(710 206)" fill="none" stroke="${ink}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">${glyph}</g>
+    <path d="M0 240Q230 190 460 340T960 303V540H0Z" fill="${dark}" opacity=".54"/>
+    <path d="M0 300Q190 275 420 384T960 365V540H0Z" fill="${dark}"/>
+  </svg>`;
+}
 export function tone(text, color=midnight.muted) {
   return '{txt:'+color+':'+text+'}';
 }
