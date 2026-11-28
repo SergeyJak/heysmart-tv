@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId } from './server.mjs';
+import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels } from './server.mjs';
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
@@ -110,6 +110,12 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await post(favoritePath,false)).status,400);
   assert.equal((await post(favoritePath,true)).status,200);
   assert.equal((await post(rememberPath,true)).data.action,group.data.items[0].action);
+  const searchPath = '/msx/search?input=Cinema&offset=0&limit=36';
+  assert.equal((await (await fetch(base+searchPath)).json()).items.length,0);
+  const found = await (await fetch(base+searchPath,{headers:{Cookie:cookie}})).json();
+  assert.equal(found.items.length,1);
+  assert.equal(found.items[0].action,group.data.items[0].action);
+  assert.ok(content.items.find(x=>x.id==='search').action.includes('&credentials'));
   await stop(); base=await start();
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
   assert.ok((await get(cookie)).includes('/private/live.m3u8'));
@@ -140,4 +146,25 @@ test('guide matches channel ids and programme boundaries', () => {
   const channel=parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="abc",Test\nhttps://example.test/a.m3u8\n')[0];
   assert.equal(channel.tvgId,'abc');
   assert.match(channelId(channel),/^[a-f0-9]{32}$/);
+});
+
+test('single column, focused guide, progress and name search', () => {
+  const now=Date.now();
+  const channel={name:'Кино HD',group:'Кино',tvgId:'abc',url:'https://example.test/one.m3u8'};
+  const second={name:'Первый канал',group:'Общие',url:'https://example.test/two.m3u8'};
+  const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
+  const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
+  assert.equal(page.template.area,'0,0,6,6');
+  assert.equal(page.overlay.items[0].layout,'6,0,6,6');
+  assert.match(page.items[0].text,/Фильм сейчас/);
+  assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
+  assert.equal(page.items[0].live.type,'schedule');
+  assert.equal(page.items[0].selection.action,'update:content:overlay:guide');
+  assert.match(page.items[0].selection.data.text,/Следующий фильм/);
+  assert.equal(page.items[1].progress,-1);
+  assert.equal(page.items[0].action,'video:'+channel.url);
+  assert.deepEqual(findChannels([channel,second],'КИНО hd'),[channel]);
+  assert.deepEqual(findChannels([second],'первый'),[second]);
+  assert.deepEqual(findChannels([second],'   '),[]);
+  assert.equal(guidePreview(channel,guide,now).headline,channel.name);
 });

@@ -34,3 +34,12 @@ Use the existing cabinet's trusted local XMLTV or gzip file. Run:
 python3 tools/epg_index.py /path/to/cabinet.xml.gz /path/to/private/epg-index.json
 ```
 Add an optional `epgIndex` absolute path to the corresponding profile object in profiles.json, keeping its existing fields. Rebuild the index periodically (e.g. every 30 minutes) from the refreshed XMLTV file; use the matching cabinet, not another cabinet's EPG. The current programme matches exact M3U tvg-id values and XMLTV channel IDs, falls back to LIVE if missing or expired, and is updated on reentering the IPTV screen. No downloads or gateway restarts are performed by this script. Full schedule and automatic playback tracking are future work.
+
+## Guide navigation and search (0.5.0)
+The channel list reserves the left six grid units, with a focus-driven EPG preview on the right. Current programme titles, end time and live progress use XMLTV timestamps in Europe/Riga. Preview shows up to five upcoming/current entries as of catalog load. Re-enter Television to refresh programme data after a show ends. Search is a top-level tile using the official MSX input plugin (Russian/English keyboards, authenticated paged results). Favorite is available from channel options (Menu, yellow shortcut on supported remotes). Native video actions and session files are unchanged.
+
+For existing gateway playlists with a same-host HTTPS XMLTV link in the M3U header, run on VPS as the service user:
+```sh
+python3 tools/refresh_profile_epg.py ~/.config/heysmart-tv/profiles.json --profile Sergey --configure
+```
+This writes a private index and configures its path, without printing subscription URLs or restarting either service. Reopen IPTV to see the updated EPG. For periodic refresh, run the same command without --configure every 30 minutes. If the header lacks a matching URL, use the local XMLTV procedure above. Do not copy EPG between cabinets. Rebuild failures preserve the old index.
