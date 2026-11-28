@@ -15,9 +15,9 @@ Set `FILMIX_ACTION` to the verified HTTPS action from the official Filmix MSX st
 ## Private IPTV
 Set `TV_PROFILES_FILE` to an absolute path outside the repo containing a JSON array of objects:
 ```json
-[{"name":"Family","code":"<16 random hexadecimal characters>","playlist":"/absolute/private/playlist.m3u"}]
+[{"name":"Family","code":"<12 random decimal digits>","playlist":"/absolute/private/playlist.m3u"}]
 ```
-Generate a separate code per profile with `openssl rand -hex 8`. Protect both files with chmod 600 and keep them readable only by the service user. Use authorized gateway-generated playlists containing HTTPS URLs on PUBLIC_BASE_URL's origin (other origins are filtered). Never use raw upstream provider URLs. The old TV_PLAYLIST_FILE flag is intentionally rejected to prevent publishing playlists by mistake.
+Generate a separate code per profile with `node -e 'console.log(require("node:crypto").randomInt(100000000000,1000000000000))'`. Protect both files with chmod 600 and keep them readable only by the service user. Use authorized gateway-generated playlists containing HTTPS URLs on PUBLIC_BASE_URL's origin (other origins are filtered). Never use raw upstream provider URLs. The old TV_PLAYLIST_FILE flag is intentionally rejected to prevent publishing playlists by mistake.
 
 TV → Television → Enter personal code. The server returns a categorized catalog only after a correct code via POST; no private URLs are returned by GET. Codes are not sent in URL queries. Global limit 12 attempts/minute, fail closed. This is preliminary access control, not persistent device pairing. An authorized MSX client necessarily receives gateway playback URLs and could retain them; revoke access in the gateway as well if needed. No public redistribution, do not commit actual codes or playlists.
 
