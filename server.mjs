@@ -232,10 +232,45 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   }
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...backdrop(base),pages:[{items}]};
 }
+function channelPlayback(channel, base, hasPlaylist = false) {
+  return {
+    action: 'video:' + channel.url,
+    playerLabel: safeText(channel.name),
+    ...(base ? {properties:{
+      'trigger:load': 'player:hide',
+      'control:return': 'silent',
+      'control:transparent': true,
+      'control:action': 'player:content:user:' + base + '/msx/player/' + channelId(channel) + (hasPlaylist ? '?list=1' : ''),
+      ...(hasPlaylist ? {'button:content:key':'blue'} : {})
+    }} : {})
+  };
+}
+
+function channelPlaybackResponse(channel, base) {
+  const { action, ...player } = channelPlayback(channel, base);
+  return actionResponse(action, player);
+}
+
+function livePanel(channel, programme, starred, playerUrl, hasPlaylist) {
+  const name = safeText(channel.name);
+  const details = programme
+    ? name + '  ·  ' + tone('Сейчас в эфире', theme.accent) + '  ' + clock.format(programme.start) + '–' + clock.format(programme.stop)
+    : tone('Нет данных телепрограммы');
+  return {type:'pages', cache:false, reuse:false, transparent:2, pages:[{items:[
+    {id:'programme', type:'space', layout:'0,5,7,1', round:true, color:theme.panel,
+      headline:programme ? safeText(programme.title) : name, text:details, truncation:'headline|text', centration:'text'},
+    {id:'favorite', type:'default', layout:'7,5,3,1', round:true, color:theme.accentSurface, centration:'text', alignment:'center',
+      headline:starred ? '★ В избранном' : '☆ В избранное', focus:true, key:'yellow',
+      action:'execute:user:'+playerUrl},
+    ...(hasPlaylist ? [{id:'channels', type:'default', layout:'10,5,2,1', round:true, color:theme.utility,
+      centration:'text', alignment:'center', headline:'Каналы', key:'blue', action:'player:content'}] : [])
+  ]}]};
+}
+
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...dark(base),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
-    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:false, centration:'text', color: theme.surface, round: true },
+    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:true, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
       const id = channelId(c);
       const now = Date.now();
@@ -247,7 +282,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
         selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
-        playerLabel: safeText(c.name), action: 'video:' + c.url,
+        ...channelPlayback(c, base, true),
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
           {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id}
@@ -369,6 +404,13 @@ export function createServer(env = process.env) {
     writeFileSync(tmp,JSON.stringify(safeState(state)),{mode:0o600,flag:'wx'});
     renameSync(tmp,path);
   };
+  const toggleFavorite = (profile, channels, id) => {
+    const state = readState(profile, channels);
+    const exists = state.favorites.includes(id);
+    state.favorites = exists ? state.favorites.filter(value => value !== id) : [id, ...state.favorites].slice(0,100);
+    saveState(profile, state);
+    return !exists;
+  };
   const loadChannels = async profile => distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
   const loadExtras = async (profile, channels) => {
     let guide = {};
@@ -436,6 +478,29 @@ export function createServer(env = process.env) {
         }
         return send(200,actionResponse('reload:content'));
       }
+      const player = /^\/msx\/player\/([a-f0-9]{32})$/.exec(path);
+      if (player && (req.method === 'GET' || req.method === 'POST')) {
+        const profile = await getSession(req);
+        if (!profile) {
+          if (req.method === 'POST') return send(200, actionResponse('error:Откройте IPTV заново'));
+          return send(401, {error:'Откройте IPTV заново'});
+        }
+        const channels = await loadChannels(profile);
+        const channel = channels.find(c => c.aliases.includes(player[1]));
+        if (!channel) {
+          if (req.method === 'POST') return send(200, actionResponse('error:Канал недоступен'));
+          return send(404, {error:'Канал недоступен'});
+        }
+        const id = channelId(channel);
+        if (req.method === 'POST') {
+          toggleFavorite(profile, channels, id);
+          return send(200, actionResponse('reload:content'));
+        }
+        const {guide, state} = await loadExtras(profile, channels);
+        const programme = currentProgram(guide, channel.tvgId);
+        return send(200, livePanel(channel, programme, state.favorites.includes(id),
+          base.origin + '/msx/player/' + id, requestUrl.searchParams.get('list') === '1'));
+      }
       const searchChoice=/^\/msx\/search\/ui\/(pick|favorite)\/([a-f0-9]{32})$/.exec(path);
       if (searchChoice && req.method==='POST') {
         const profile=await getSession(req);
@@ -443,18 +508,17 @@ export function createServer(env = process.env) {
         const channels=await loadChannels(profile);
         const channel=channels.find(c=>c.aliases.includes(searchChoice[2]));
         if (!channel) return send(200,actionResponse('error:Канал недоступен'));
-        const prefs=readState(profile,channels), id=channelId(channel);
+        const id=channelId(channel);
         if (searchChoice[1]==='favorite') {
-          const exists=prefs.favorites.includes(id);
-          prefs.favorites=exists?prefs.favorites.filter(x=>x!==id):[id,...prefs.favorites].slice(0,100);
-          saveState(profile,prefs);
+          toggleFavorite(profile, channels, id);
           return send(200,actionResponse('reload:content'));
         }
+        const prefs=readState(profile,channels);
         const state=searchState(req), query=state.query.trim();
         if (query) state.recent=[query,...state.recent.filter(x=>x!==query)].slice(0,5);
         prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,30);
         saveState(profile,prefs);
-        return send(200,actionResponse('video:'+channel.url));
+        return send(200,channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/search/start' && req.method === 'POST') {
         const profile = await getSession(req);
@@ -470,16 +534,14 @@ export function createServer(env = process.env) {
         const channel = channels.find(c => c.aliases.includes(requestedId));
         if (!channel) return send(200,actionResponse('error:Канал недоступен'));
         const id = channel.streamId;
-        const state = readState(profile, channels);
         if (operation === 'favorite') {
-          const exists = state.favorites.includes(id);
-          state.favorites = exists ? state.favorites.filter(x=>x!==id) : [id,...state.favorites].slice(0,100);
-          saveState(profile,state);
-          return send(200,actionResponse(exists?'success:Удалено из избранного':'success:Добавлено в избранное'));
+          const added = toggleFavorite(profile, channels, id);
+          return send(200,actionResponse(added?'success:Добавлено в избранное':'success:Удалено из избранного'));
         }
+        const state = readState(profile, channels);
         state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,30);
         saveState(profile,state);
-        return send(200,actionResponse('video:' + channel.url));
+        return send(200,channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
@@ -541,7 +603,7 @@ export function createServer(env = process.env) {
           const grant = requestUrl.searchParams.get('grant');
           const profile = grant ? await searchProfile(grant) : nativeProfile;
           const nativeAuthorized = nativeProfile && profile && identity(nativeProfile) === identity(profile);
-          const template={type:'default',layout:'0,0,6,1',decompress:true,round:true,centration:'text',enumerate:false,color:theme.surface};
+          const template={type:'default',layout:'0,0,6,1',decompress:true,round:true,centration:'text',enumerate:Boolean(nativeAuthorized),color:theme.surface};
           if (!profile) return send(200,{headline:'Поиск каналов',hint:'Откройте поиск заново из меню IPTV',template,items:[]});
           const query=(requestUrl.searchParams.get('input')||'').slice(0,100);
           const offset=Math.max(0,Math.min(5000,Number.parseInt(requestUrl.searchParams.get('offset')||'0',10)||0));

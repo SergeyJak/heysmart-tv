@@ -99,8 +99,10 @@ test('private access never exposes a catalog before code entry', async t => {
 test('remembered profile survives process restart and logout revokes it', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'heysmart-session-'));
   const playlist = join(dir,'test.m3u'), profiles = join(dir,'profiles.json');
-  await writeFile(playlist, '#EXTM3U\n#EXTINF:-1 group-title="Кино" tvg-logo="https://images.example.test/logo.png",Cinema\nhttps://example.test/private/live.m3u8\n');
-  await writeFile(profiles, JSON.stringify([{name:'Family',code:'123456789012',playlist}]));
+  const epgIndex = join(dir, 'epg.json');
+  await writeFile(epgIndex, JSON.stringify({cinema:[{title:'Ночной рейс',start:Date.now()-60000,stop:Date.now()+60000}]}));
+  await writeFile(playlist, '#EXTM3U\n#EXTINF:-1 group-title="Кино" tvg-id="cinema" tvg-logo="https://images.example.test/logo.png",Cinema\nhttps://example.test/private/live.m3u8\n');
+  await writeFile(profiles, JSON.stringify([{name:'Family',code:'123456789012',playlist,epgIndex}]));
   const env = {PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles};
   let server;
   const stop = async () => { if (server?.listening) await new Promise(resolve=>server.close(resolve)); };
@@ -126,7 +128,26 @@ test('remembered profile survives process restart and logout revokes it', async 
   const post = async (path, authenticated) => (await (await fetch(base+path,{method:'POST',headers:authenticated?{Cookie:cookie}:{}})).json()).response;
   assert.equal((await post(favoritePath,false)).status,400);
   assert.equal((await post(favoritePath,true)).status,200);
-  assert.equal((await post(rememberPath,true)).data.action,group.data.items[0].action);
+  const remembered = (await post(rememberPath,true)).data;
+  assert.equal(remembered.action,group.data.items[0].action);
+  const liveChannel = group.data.items[0];
+  const panelPath = new URL(liveChannel.properties['control:action'].slice('player:content:user:'.length)).pathname;
+  assert.equal(remembered.data.playerLabel,'Cinema');
+  assert.equal(remembered.data.properties['control:action'],'player:content:user:https://example.test'+panelPath);
+  assert.equal((await fetch(base+panelPath)).status,401);
+  assert.equal((await post(panelPath,false)).status,400);
+  assert.equal((await fetch(base+'/msx/player/'+'0'.repeat(32),{headers:{Cookie:cookie}})).status,404);
+  const getPanel = async suffix => (await (await fetch(base+panelPath+suffix,{headers:{Cookie:cookie}})).json()).pages[0].items;
+  const panel = await getPanel('?list=1');
+  assert.deepEqual(panel.map(item=>item.id),['programme','favorite','channels']);
+  assert.equal(panel[0].headline,'Ночной рейс');
+  assert.match(panel[0].text,/Cinema.*Сейчас в эфире/);
+  assert.equal(panel[1].headline,'★ В избранном');
+  assert.doesNotMatch(JSON.stringify(panel),/private\/live/);
+  assert.equal((await post(panelPath,true)).data.action,'reload:content');
+  assert.equal((await getPanel(''))[1].headline,'☆ В избранное');
+  assert.equal((await post(panelPath,true)).data.action,'reload:content');
+  assert.equal((await getPanel(''))[1].headline,'★ В избранном');
   const searchPath = '/msx/search?input=Cinema&offset=0&limit=36';
   assert.equal((await (await fetch(base+searchPath)).json()).items.length,0);
   const found = await (await fetch(base+searchPath,{headers:{Cookie:cookie}})).json();
@@ -162,7 +183,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   }
   const result=(await ui()).find(i=>i.id==='result-0');
   assert.equal(result.headline.replace('★ ',''),'Cinema');
-  assert.equal((await invoke(result)).data.action,group.data.items[0].action);
+  assert.deepEqual((await invoke(result)).data, remembered);
   const fav=result.options.items[0];
   assert.equal((await invoke(fav)).data.action,'reload:content');
   assert.equal((await invoke(fav)).data.action,'reload:content');
@@ -263,6 +284,7 @@ test('single column, focused guide, progress and name search', () => {
   const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
   assert.equal(page.template.area,'0,0,6,6');
+  assert.equal(page.template.enumerate,true);
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
@@ -275,6 +297,9 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.overlay.items[0].image,undefined);
   assert.equal(page.overlay.items[0].color,'#101923');
   assert.equal(page.items[0].action,'video:'+channel.url);
+  assert.equal(page.items[0].properties['trigger:load'],'player:hide');
+  assert.match(page.items[0].properties['control:action'],/player:content:user:.*\?list=1$/);
+  assert.equal(page.items[0].properties['button:content:key'],'blue');
   assert.deepEqual(findChannels([channel,second],'КИНО hd'),[channel]);
   assert.deepEqual(findChannels([second],'первый'),[second]);
   assert.deepEqual(findChannels([second],'   '),[]);
