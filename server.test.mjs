@@ -45,6 +45,9 @@ test('HTTP routes and safe unconfigured default', async t => {
   assert.equal(tv.headers.get('cache-control'), 'no-store');
   assert.equal((await tv.json()).pages[0].items[0].id, 'setup');
   assert.equal((await fetch(base + '/msx/art/tv.svg')).headers.get('content-type'), 'image/svg+xml');
+  const searchBackground=await fetch(base+'/msx/art/search-bg.png');
+  assert.equal(searchBackground.headers.get('content-type'),'image/png');
+  assert.equal(Buffer.from(await searchBackground.arrayBuffer()).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   assert.equal((await fetch(base + '/missing')).status, 404);
   assert.equal((await fetch(base + '/health', {method:'POST'})).status, 405);
   const preflight = await fetch(base + '/msx/access', {method:'OPTIONS', headers:{
@@ -152,7 +155,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await (await fetch(base+uiPath+'/key?op=clear',{method:'POST'})).json()).response.status,400);
   assert.equal((await invoke((await ui()).find(i=>i.id==='language'))).data.action,'reload:content');
   for(const letter of ['C','I','N']){
-    const key=(await ui()).find(i=>i.id.startsWith('key-')&&i.label===letter);
+    const key=(await ui()).find(i=>i.id.startsWith('key-')&&i.headline===letter);
     assert.equal((await invoke(key)).data.action,'reload:content');
   }
   const result=(await ui()).find(i=>i.id==='result-0');
@@ -162,7 +165,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await invoke(fav)).data.action,'reload:content');
   assert.equal((await invoke(fav)).data.action,'reload:content');
   assert.equal((await invoke((await ui()).find(i=>i.id==='clear'))).data.action,'reload:content');
-  assert.equal((await ui()).find(i=>i.id==='recent-0').label,'cin');
+  assert.equal((await ui()).find(i=>i.id==='recent-0').headline,'cin');
   await stop(); base=await start();
   assert.equal((await (await fetch(base+pluginPath)).json()).items.length,0);
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
@@ -273,14 +276,16 @@ test('native keyboard updates suggestions for Russian, English, numbers and pagi
   const state=newSearchState();
   const page=()=>nativeSearchPage(base,channels,state).pages[0].items;
   const press=label=>{
-    const button=page().find(i=>i.id.startsWith('key-')&&i.label===label);
+    const button=page().find(i=>i.id.startsWith('key-')&&i.headline===label);
     assert.ok(button);
     assert.equal(applySearchKey(state,button.id),true);
   };
   press('Т'); press('Е'); press('О');
   assert.equal(state.query,'тео');
-  assert.equal(page().filter(i=>i.id.startsWith('result-')).length,6);
+  assert.equal(page().filter(i=>i.id.startsWith('result-')).length,3);
   assert.equal(page().find(i=>i.id==='result-0').headline,'Теория 1');
+  applySearchKey(state,'next');
+  assert.equal(page().filter(i=>i.id.startsWith('result-')).length,3);
   applySearchKey(state,'next');
   assert.equal(page().filter(i=>i.id.startsWith('result-')).length,2);
   applySearchKey(state,'delete');
@@ -300,6 +305,8 @@ test('native keyboard updates suggestions for Russian, English, numbers and pagi
   assert.ok(page().some(i=>i.id==='recent-0'));
   applySearchKey(state,'recent-0');
   assert.equal(state.query,'теория');
+  assert.equal(page().find(i=>i.id==='search-field').text,'');
+  assert.ok(page().filter(i=>i.id.startsWith('result-')).every(i=>i.layout.endsWith(',7,2')&&i.truncation==='headline|text'));
   const layouts=page().map(i=>i.layout.split(',').map(Number));
   for (let i=0;i<layouts.length;i++) {
     const [x,y,w,h]=layouts[i];
