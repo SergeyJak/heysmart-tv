@@ -21,6 +21,10 @@ test('parse M3U attributes, commas and skip unsafe protocols', () => {
   assert.equal(channelPage(list).items[0].action, 'video:https://example.test/live.m3u8');
   assert.equal(channelPage([]).items[0].id, 'empty');
 });
+test('display names may contain quotes and attribute-like text', () => {
+  const [channel] = parseM3u('#EXTINF:-1 group-title = "Local, HD",The 12" Show tvg-id="caption"\nhttps://example.test/live');
+  assert.deepEqual(channel, {name:'The 12" Show tvg-id="caption"', group:'Local, HD', url:'https://example.test/live'});
+});
 test('reject private playlist without explicit private-network mode', () => {
   assert.throws(() => createServer({ TV_PLAYLIST_FILE: '/private/list.m3u' }), /Private playlists/);
 });
@@ -43,6 +47,14 @@ test('HTTP routes and safe unconfigured default', async t => {
   assert.equal((await fetch(base + '/msx/art/tv.svg')).headers.get('content-type'), 'image/svg+xml');
   assert.equal((await fetch(base + '/missing')).status, 404);
   assert.equal((await fetch(base + '/health', {method:'POST'})).status, 405);
+  const preflight = await fetch(base + '/msx/access', {method:'OPTIONS', headers:{
+    Origin:'https://msx.benzac.de', 'Access-Control-Request-Method':'POST',
+    'Access-Control-Request-Headers':'content-type'
+  }});
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('access-control-allow-methods'), /POST/);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /content-type/i);
+  assert.equal((await fetch(base + '/msx/access', {method:'OPTIONS', headers:{Origin:'https://other.test'}})).status, 403);
 });
 
 test('Filmix requires a verified HTTPS MSX action', () => {
@@ -146,6 +158,54 @@ test('guide matches channel ids and programme boundaries', () => {
   const channel=parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="abc",Test\nhttps://example.test/a.m3u8\n')[0];
   assert.equal(channel.tvgId,'abc');
   assert.match(channelId(channel),/^[a-f0-9]{32}$/);
+  const invalid = {title:'Invalid', start:0, stop:1e25};
+  assert.equal(currentProgram({abc:[invalid]},'abc',now),null);
+  assert.match(guidePreview(channel,{abc:[invalid,programme]},now).text,/News/);
+});
+
+test('search, favorites and recent selections distinguish streams with identical labels', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'heysmart-variants-'));
+  const playlist = join(dir, 'tv.m3u'), profiles = join(dir, 'profiles.json');
+  const profile = {name:'Test', code:'000000000001', playlist};
+  const urls = ['a/live?token=1','b/live?edition=1','b/live?edition=2'];
+  const writePlaylist = entries => writeFile(playlist, entries.map(path =>
+    '#EXTINF:-1,News\nhttps://example.test/' + path).join('\n'));
+  await writePlaylist(urls);
+  await writeFile(profiles, JSON.stringify([profile]));
+  const server = createServer({PUBLIC_BASE_URL:'https://example.test', TV_PROFILES_FILE:profiles});
+  t.after(async () => {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(dir,{recursive:true,force:true});
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const login = body => fetch(base+'/msx/access', {method:'POST', body});
+  assert.equal((await (await login('x'.repeat(8192))).json()).response.status, 400);
+  const auth = await login(JSON.stringify({code:profile.code}));
+  const headers = {Cookie:auth.headers.get('set-cookie').split(';')[0]};
+  const view = async path => (await fetch(base+path, {headers})).json();
+  const action = async option => {
+    const path = new URL(option.action.slice('execute:user:'.length)).pathname;
+    return (await (await fetch(base+path,{method:'POST',headers})).json()).response.data;
+  };
+  const items = (await view('/msx/tv.json')).items.find(i => i.id.startsWith('group-')).data.items;
+  assert.equal(new Set(items.map(i => i.options.items[0].action)).size, 3);
+  for (const item of items) assert.equal((await action(item.options.items[1])).action, item.action);
+  await action(items[0].options.items[0]);
+  const first = await view('/msx/search?input=news&limit=1');
+  const second = await view('/msx/search?input=news&limit=1&offset=1');
+  assert.notEqual(first.items[0].id, second.items[0].id);
+  assert.equal(second.items[0].action, items[1].action);
+  await writePlaylist(['a/live?token=2']);
+  const favorites = (await view('/msx/tv.json')).items.find(i => i.id === 'favorites');
+  assert.equal(favorites.data.items[0].action,'video:https://example.test/a/live?token=2');
+  await writePlaylist([]);
+  assert.ok((await view('/msx/tv.json')).items.some(i => i.id === 'logout'));
+  await writePlaylist(urls);
+  await writeFile(profiles, JSON.stringify([profile,{...profile,name:'Other'}]));
+  assert.equal((await (await login(JSON.stringify({code:profile.code}))).json()).response.status, 400);
+  assert.ok((await view('/msx/tv.json')).pages);
 });
 
 test('single column, focused guide, progress and name search', () => {

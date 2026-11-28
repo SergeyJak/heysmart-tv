@@ -1,48 +1,41 @@
 #!/usr/bin/env python3
 """Build guide indexes using each private playlist's existing gateway XMLTV link."""
 import argparse
+from http.client import HTTPException
 import json
 import os
 import re
 import tempfile
 import time
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
-from epg_index import build
+from epg_index import atomic_json, build
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-def atomic_json(path, value):
-    fd, tmp = tempfile.mkstemp(dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
 def epg_url(playlist, origin):
-    first = Path(playlist).open(encoding="utf-8-sig").readline(65536)
-    for match in re.finditer(r'(?:x-tvg-url|url-tvg)\s*=\s*"([^"]+)"', first, re.I):
+    with Path(playlist).open(encoding="utf-8-sig") as stream:
+        first = stream.readline(65536)
+    if not re.match(r"^#EXTM3U(?:\s|$)", first):
+        raise ValueError("Missing M3U header")
+    for match in re.finditer(r'\s(?:x-tvg-url|url-tvg)\s*=\s*"([^"]+)"', first, re.I):
         for candidate in match.group(1).split(","):
-            u = urlsplit(candidate.strip())
-            if u.scheme == "https" and u.netloc == origin and not u.username and not u.password and not u.fragment:
+            try:
+                u = urlsplit(candidate.strip())
+            except ValueError:
+                continue
+            if u.scheme == "https" and u.netloc.lower() == origin.lower() and u.username is None and u.password is None and not u.fragment:
                 if u.path.endswith((".xml", ".xml.gz")):
                     return candidate.strip()
     raise ValueError("No matching gateway XMLTV URL")
 
-def refresh(profile, origin, config, configure):
-    url = epg_url(profile["playlist"], origin)
-    playlist = Path(profile["playlist"])
-    destination = Path(profile.get("epgIndex") or str(playlist) + ".epg.json")
-    if not profile.get("epgIndex") and not configure:
-        return False
-    if not destination.is_absolute():
-        raise ValueError("Index must use an absolute path")
+def refresh(playlist, destination, origin):
+    url = epg_url(playlist, origin)
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(dir=destination.parent, suffix=".xml.gz" if urlsplit(url).path.endswith(".gz") else ".xml")
     try:
@@ -61,9 +54,7 @@ def refresh(profile, origin, config, configure):
         if not guide:
             raise ValueError("No current programmes; previous index retained")
         atomic_json(destination, guide)
-        profile["epgIndex"] = str(destination)
         print("Indexed channels:", len(guide))
-        return True
     finally:
         if os.path.exists(filename):
             os.unlink(filename)
@@ -79,21 +70,53 @@ def main():
     profiles = json.loads(original)
     if not isinstance(profiles, list):
         raise SystemExit("Invalid profile configuration")
-    success = failed = 0
+    protected_paths = {args.profiles.resolve()}
+    index_owners = {}
+    jobs = []
+    success = failed = matched = 0
     for profile in profiles:
-        if args.profile and profile.get("name") != args.profile:
-            continue
+        selected = not args.profile or isinstance(profile, dict) and profile.get("name") == args.profile
         try:
-            success += bool(refresh(profile,args.origin,args.profiles,args.configure))
+            if not isinstance(profile, dict):
+                raise ValueError("Invalid profile")
+            playlist = Path(profile["playlist"])
+            owner = playlist.resolve()
+            protected_paths.add(owner)
+            if selected:
+                matched += 1
+            if not profile.get("epgIndex") and not (selected and args.configure):
+                continue
+            destination = Path(profile.get("epgIndex") or str(playlist) + ".epg.json")
+            if not destination.is_absolute():
+                raise ValueError("Index must use an absolute path")
+            resolved = destination.resolve()
+            index_owners.setdefault(resolved, set()).add(owner)
+            if selected:
+                jobs.append((profile, playlist, destination, resolved))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+            if selected:
+                failed += 1
+                print("Invalid profile:", type(error).__name__)
+    changed = False
+    for profile, playlist, destination, resolved in jobs:
+        try:
+            if resolved in protected_paths or len(index_owners[resolved]) > 1:
+                raise ValueError("Index conflicts with another profile file")
+            refresh(playlist, destination, args.origin)
+            success += 1
+            if not profile.get("epgIndex"):
+                profile["epgIndex"] = str(destination)
+                changed = True
+        except (OSError, ValueError, RuntimeError, EOFError,
+                ET.ParseError, HTTPException, zlib.error) as error:
             failed += 1
             print("Guide refresh failed:", type(error).__name__, "(previous index retained)")
-    if args.configure and success:
+    if changed:
         if args.profiles.read_bytes() != original:
             raise SystemExit("Profiles changed concurrently; rerun configuration")
         atomic_json(args.profiles,profiles)
     print("Profiles updated:",success,"failed:",failed)
-    if failed or not success:
+    if failed or (args.profile and not matched):
         raise SystemExit(1)
 
 if __name__ == "__main__":

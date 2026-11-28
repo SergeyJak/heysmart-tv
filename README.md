@@ -5,6 +5,7 @@ Private family media launcher for Media Station X (Samsung, LG, Android TV). Nod
 ## Run
 ```sh
 node --test
+python3 -B -m unittest discover -s tools
 node server.mjs
 ```
 On production set `PUBLIC_BASE_URL=https://tv.heysmart.lv`, bind to loopback and route `/msx/*` through existing Caddy. MSX start parameter: `tv.heysmart.lv`, HTTPS lock enabled. The home page is public and contains no private media URLs.
@@ -23,7 +24,7 @@ TV → Television → Enter personal code. The first login uses a correct code v
 
 ## Next
 - Confirm native artwork rendering, Filmix startup/back and authorized IPTV playback on actual TVs.
-- Validate persistent sessions on actual TVs, then add EPG, favorites, search, client playback recovery/telemetry. Channel logos are shown only for valid HTTPS tvg-logo attributes without credentials or query parameters; older playlists without logos still work.
+- Validate persistent sessions, favorites, EPG and paged search on actual TVs. Client playback recovery and telemetry remain future work.
 
 ## Favorites and recent selections (0.4.0)
 Open a channel's context menu (Menu key) and choose "В избранное" or "Смотреть и запомнить". The latter records the selected channel and opens native playback. Ordinary OK playback remains unchanged and is not automatically recorded yet. Return to the home screen and open Television again to refresh the lists. Preferences are saved atomically per profile under TV_PROFILES_FILE.preferences (owner-only). The most recent 30 manually remembered selections and up to 100 favorites are retained. Session cookies are required for these actions.
@@ -33,7 +34,7 @@ Use the existing cabinet's trusted local XMLTV or gzip file. Run:
 ```sh
 python3 tools/epg_index.py /path/to/cabinet.xml.gz /path/to/private/epg-index.json
 ```
-Add an optional `epgIndex` absolute path to the corresponding profile object in profiles.json, keeping its existing fields. Rebuild the index periodically (e.g. every 30 minutes) from the refreshed XMLTV file; use the matching cabinet, not another cabinet's EPG. The current programme matches exact M3U tvg-id values and XMLTV channel IDs, falls back to LIVE if missing or expired, and is updated on reentering the IPTV screen. No downloads or gateway restarts are performed by this script. Full schedule and automatic playback tracking are future work.
+Add an optional `epgIndex` absolute path to the corresponding profile object in profiles.json. Give each distinct playlist its own index file. Rebuild the index periodically (e.g. every 30 minutes) from that cabinet's XMLTV file. The index retains up to 100 current or upcoming programmes per channel within a six-hour window. The launcher matches the M3U tvg-id to the XMLTV channel ID and displays “Нет данных EPG” when the current programme is missing or expired.
 
 ## Guide navigation and search (0.5.0)
 The channel list reserves the left six grid units, with a focus-driven EPG preview on the right. Current programme titles, end time and live progress use XMLTV timestamps in Europe/Riga. Preview shows up to five upcoming/current entries as of catalog load. Re-enter Television to refresh programme data after a show ends. Search is a top-level tile using the official MSX input plugin (Russian/English keyboards, authenticated paged results). Favorite is available from channel options (Menu, yellow shortcut on supported remotes). Native video actions and session files are unchanged.
@@ -43,3 +44,5 @@ For existing gateway playlists with a same-host HTTPS XMLTV link in the M3U head
 python3 tools/refresh_profile_epg.py ~/.config/heysmart-tv/profiles.json --profile Sergey --configure
 ```
 This writes a private index and configures its path, without printing subscription URLs or restarting either service. Reopen IPTV to see the updated EPG. For periodic refresh, run the same command without --configure every 30 minutes. If the header lacks a matching URL, use the local XMLTV procedure above. Do not copy EPG between cabinets. Rebuild failures preserve the old index.
+
+For a batch refresh, omit `--profile`. Periodic runs skip profiles without an index. If an individual feed fails, the command processes the remaining profiles and returns a nonzero exit status.

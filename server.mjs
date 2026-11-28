@@ -42,11 +42,17 @@ export function parseM3u(text) {
   for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const line = raw.trim();
     if (line.startsWith('#EXTINF:')) {
-      const m = line.match(/,(?=(?:[^"]*"[^"]*")*[^"]*$)(.*)$/);
-      pending = { name: (m?.[1] || '').trim(), group: line.match(/group-title="([^"]*)"/i)?.[1] || 'Другие' };
-      const tvgId = line.match(/tvg-id="([^"]*)"/i)?.[1];
+      const entry = /^#EXTINF:((?:[^",]|"[^"]*")*),(.*)$/.exec(line);
+      pending = null;
+      if (!entry) continue;
+      const attrs = new Map();
+      for (const [, key, value] of entry[1].matchAll(/\s+([\w-]+)\s*=\s*"([^"]*)"/g)) {
+        attrs.set(key.toLowerCase(), value);
+      }
+      pending = { name: entry[2].trim(), group: attrs.get('group-title') || 'Другие' };
+      const tvgId = attrs.get('tvg-id');
       if (tvgId) pending.tvgId = tvgId;
-      const logo = line.match(/tvg-logo="([^"]*)"/i)?.[1];
+      const logo = attrs.get('tvg-logo');
       if (logo) {
         try {
           const u = new URL(logo);
@@ -71,22 +77,52 @@ const dark = base => base ? { background: base + '/msx/art/background.svg?v=3', 
 const groupColors = ['#193847','#302840','#26392e','#403127','#283349','#393044'];
 const groupPriority = ['кино','познавательные','новости','развлекательные','спорт','детские','музыка'];
 const groupRank = name => { const i = groupPriority.indexOf(name.toLowerCase()); return i < 0 ? (/взросл|adult|18\+/i.test(name) ? 100 : 50) : i; };
+function hashId(parts) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,32);
+}
 export function channelId(c) {
-  return createHash('sha256').update(JSON.stringify([c.tvgId || '',c.name,c.group,new URL(c.url).pathname.split('/').pop()])).digest('hex').slice(0,32);
+  return c.streamId ?? hashId([c.tvgId || '', c.name, c.group, new URL(c.url).pathname.split('/').pop()]);
+}
+function distinguishStreams(channels) {
+  const variants = new Map();
+  for (const channel of channels) {
+    const legacy = channelId(channel);
+    const path = new URL(channel.url).pathname;
+    if (!variants.has(legacy)) variants.set(legacy, new Map());
+    const paths = variants.get(legacy);
+    if (!paths.has(path)) paths.set(path, new Set());
+    paths.get(path).add(channel.url);
+  }
+  for (const channel of channels) {
+    const legacy = channelId(channel);
+    const path = new URL(channel.url).pathname;
+    const paths = variants.get(legacy);
+    // Keep every unambiguous identifier, including IDs issued before a sibling stream disappeared.
+    const ids = [hashId([legacy, channel.url])];
+    if (paths.get(path).size === 1) {
+      ids.push(hashId([legacy, path]));
+      if (paths.size === 1) ids.push(legacy);
+    }
+    channel.streamId = ids.at(-1);
+    channel.aliases = ids;
+  }
+  return channels;
 }
 const emptyState = () => ({favorites: [], recent: []});
 function safeState(raw) {
   const clean = a => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x)))].slice(0,100) : [];
   return { favorites: clean(raw?.favorites), recent: clean(raw?.recent).slice(0,30) };
 }
+const validProgramme = p => p && typeof p.title === 'string' && Number.isFinite(p.start) &&
+  Number.isFinite(p.stop) && p.start >= -8.64e15 && p.stop <= 8.64e15 && p.start < p.stop;
 export function currentProgram(guide, id, now = Date.now()) {
   if (!id || !guide || !Object.hasOwn(guide,id) || !Array.isArray(guide[id])) return null;
-  return guide[id].find(p => p && typeof p.title === 'string' && Number.isFinite(p.start) && Number.isFinite(p.stop) && p.start <= now && now < p.stop) || null;
+  return guide[id].find(p => validProgramme(p) && p.start <= now && now < p.stop) || null;
 }
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Europe/Riga'});
 export function guidePreview(channel, guide, now = Date.now()) {
   const programmes = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) && Array.isArray(guide[channel.tvgId]) ? guide[channel.tvgId] : [];
-  const entries = programmes.filter(p=>p && typeof p.title==='string' && Number.isFinite(p.start) && Number.isFinite(p.stop) && p.start<p.stop && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
+  const entries = programmes.filter(p=>validProgramme(p) && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
   return {headline:safeText(channel.name),text:entries.length ? entries.map(p=> (p.start<=now?'В ЭФИРЕ  ':'')+clock.format(p.start)+' – '+clock.format(p.stop)+'{br}'+safeText(p.title).slice(0,75)).join('{br}{br}') : 'Телепрограмма недоступна для этого канала.'};
 }
 export function findChannels(channels, query) {
@@ -162,9 +198,12 @@ export function parseFilmixAction(value) {
 async function readCode(req) {
   let size = 0;
   const parts = [];
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({destroyOnReturn:false})) {
     size += chunk.length;
-    if (size > 4096) throw new Error('Request too large');
+    if (size > 4096) {
+      req.resume();
+      return undefined;
+    }
     parts.push(chunk);
   }
   const raw = Buffer.concat(parts).toString('utf8');
@@ -191,21 +230,33 @@ export function createServer(env = process.env) {
   const profiles = async () => {
     const data = JSON.parse(await readFile(env.TV_PROFILES_FILE, 'utf8'));
     if (!Array.isArray(data)) return [];
-    return data.filter(p => p && typeof p.code === 'string' && /^[0-9]{12}$/.test(p.code) && typeof p.playlist === 'string');
+    const valid = data.filter(p => p && typeof p.code === 'string' && /^[0-9]{12}$/.test(p.code) && typeof p.playlist === 'string');
+    const codes = new Set(), duplicates = new Set();
+    for (const p of valid) {
+      if (codes.has(p.code)) duplicates.add(p.code);
+      codes.add(p.code);
+    }
+    return valid.filter(p => !duplicates.has(p.code));
   };
   const getSession = async req => {
     const token = tokenFrom(req);
     if (!sessionDir || !token) return null;
     try {
       const entry = JSON.parse(await readFile(sessionPath(token), 'utf8'));
-      if (entry.expires <= Date.now()) { await unlink(sessionPath(token)).catch(() => {}); return null; }
+      if (!Number.isFinite(entry.expires) || entry.expires <= Date.now()) { await unlink(sessionPath(token)).catch(() => {}); return null; }
       return (await profiles()).find(p => identity(p) === entry.profile) || null;
     } catch { return null; }
   };
   const stateDir = env.TV_PROFILES_FILE ? env.TV_PROFILES_FILE + '.preferences' : null;
   const statePath = p => stateDir + '/' + hash(JSON.stringify([p.name,p.playlist])) + '.json';
-  const readState = p => {
-    try { return safeState(JSON.parse(readFileSync(statePath(p),'utf8'))); }
+  const readState = (p, channels) => {
+    try {
+      const state = safeState(JSON.parse(readFileSync(statePath(p),'utf8')));
+      const canonical = new Map();
+      for (const c of channels) for (const id of c.aliases) canonical.set(id, c.streamId);
+      const resolve = ids => ids.map(id => canonical.get(id) ?? id);
+      return safeState({favorites:resolve(state.favorites), recent:resolve(state.recent)});
+    }
     catch (error) { if (error.code === 'ENOENT') return emptyState(); throw error; }
   };
   const saveState = (p,state) => {
@@ -214,17 +265,16 @@ export function createServer(env = process.env) {
     writeFileSync(tmp,JSON.stringify(safeState(state)),{mode:0o600,flag:'wx'});
     renameSync(tmp,path);
   };
-  const loadChannels = async profile => parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000);
-  const loadExtras = async profile => {
+  const loadChannels = async profile => distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
+  const loadExtras = async (profile, channels) => {
     let guide = {};
     if (typeof profile.epgIndex === 'string') {
       try { guide = JSON.parse(await readFile(profile.epgIndex,'utf8')) || {}; } catch { /* missing guide must not block TV */ }
     }
-    return {state:readState(profile),guide};
+    return {state:readState(profile, channels),guide};
   };
-  const loadCatalog = async profile => {
-    const channels=await loadChannels(profile);
-    return channels.length ? catalog(channels,String(profile.name || 'Семья'),base.origin,true,await loadExtras(profile)) : null;
+  const loadCatalog = async (profile, channels) => {
+    return catalog(channels,String(profile.name || 'Семья'),base.origin,true,await loadExtras(profile, channels));
   };
   let windowStarted = 0, attempts = 0;
   const server = http.createServer(async (req, res) => {
@@ -237,16 +287,22 @@ export function createServer(env = process.env) {
     try {
       const requestUrl = new URL(req.url, 'http://localhost');
       const path = requestUrl.pathname;
-      if (req.method === 'POST' && path.startsWith('/msx/') && req.headers.origin && req.headers.origin !== allowedOrigin && req.headers.origin !== base.origin)
+      if (['POST','OPTIONS'].includes(req.method) && path.startsWith('/msx/') && req.headers.origin && req.headers.origin !== allowedOrigin && req.headers.origin !== base.origin)
         return send(403, { error: 'Origin not allowed' });
+      if (req.method === 'OPTIONS' && path.startsWith('/msx/')) {
+        res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+        return res.end();
+      }
       const mutation = /^\/msx\/(favorite|remember)\/([a-f0-9]{32})$/.exec(path);
       if (mutation && req.method === 'POST') {
         const profile = await getSession(req);
         if (!profile) return send(200,actionResponse('error:Сначала войдите в профиль IPTV'));
-        const [, operation, id] = mutation;
-        const channel = (await loadChannels(profile)).find(c => channelId(c) === id);
+        const [, operation, requestedId] = mutation;
+        const channels = await loadChannels(profile);
+        const channel = channels.find(c => c.aliases.includes(requestedId));
         if (!channel) return send(200,actionResponse('error:Канал недоступен'));
-        const state = readState(profile);
+        const id = channel.streamId;
+        const state = readState(profile, channels);
         if (operation === 'favorite') {
           const exists = state.favorites.includes(id);
           state.favorites = exists ? state.favorites.filter(x=>x!==id) : [id,...state.favorites].slice(0,100);
@@ -259,7 +315,7 @@ export function createServer(env = process.env) {
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
-        if (sessionDir && token) await unlink(sessionPath(token)).catch(() => {});
+        if (sessionDir && token) await unlink(sessionPath(token)).catch(error => { if (error.code !== 'ENOENT') throw error; });
         return send(200, actionResponse('content:user:' + base.origin + '/msx/tv.json'), { 'Set-Cookie': cookie('', 0) });
       }
       if (path === '/msx/access' && req.method === 'POST') {
@@ -271,8 +327,9 @@ export function createServer(env = process.env) {
         if (typeof code !== 'string' || !/^[0-9]{12}$/.test(code)) return send(200, actionResponse('error:Неверный код'));
         const profile = (await profiles()).find(p => timingSafeEqual(digest(p.code), digest(code)));
         if (!profile) return send(200, actionResponse('error:Неверный код'));
-        const data = await loadCatalog(profile);
-        if (!data) return send(200, actionResponse('error:Нет доступных каналов'));
+        const channels = await loadChannels(profile);
+        if (!channels.length) return send(200, actionResponse('error:Нет доступных каналов'));
+        const data = await loadCatalog(profile, channels);
         await mkdir(sessionDir, { recursive: true, mode: 0o700 });
         const token = randomBytes(32).toString('hex');
         await writeFile(sessionPath(token), JSON.stringify({ profile: identity(profile), expires: now + SESSION_AGE * 1000 }), { mode: 0o600, flag: 'wx' });
@@ -297,17 +354,16 @@ export function createServer(env = process.env) {
           const query=(requestUrl.searchParams.get('input')||'').slice(0,100);
           const offset=Math.max(0,Math.min(5000,Number.parseInt(requestUrl.searchParams.get('offset')||'0',10)||0));
           const limit=Math.max(1,Math.min(36,Number.parseInt(requestUrl.searchParams.get('limit')||'36',10)||36));
-          const matches=findChannels(await loadChannels(profile),query);
-          const page=channelPage(matches.slice(offset,offset+limit),'Поиск каналов',base.origin,await loadExtras(profile));
-          const items=matches.slice(offset,offset+limit).length ? page.items.map(({selection,...item})=>item) : [];
+          const channels = await loadChannels(profile);
+          const matches=findChannels(channels,query);
+          const batch = matches.slice(offset,offset+limit);
+          const items = batch.length ? channelPage(batch,'Поиск каналов',base.origin,await loadExtras(profile, channels))
+            .items.map(({selection,...item}, i) => ({...item, id:'channel-' + (offset+i)})) : [];
           return send(200,{headline:'Поиск каналов',hint:'Найдено: '+matches.length,template,items});
         }
         case '/msx/tv.json': {
           const profile = await getSession(req);
-          if (profile) {
-            const data = await loadCatalog(profile);
-            if (data) return send(200, data);
-          }
+          if (profile) return send(200, await loadCatalog(profile, await loadChannels(profile)));
           return send(200, accessPage(base.origin, Boolean(env.TV_PROFILES_FILE)));
         }
         default: return send(404, { error: 'Not found' });
