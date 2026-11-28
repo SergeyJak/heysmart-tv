@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -137,6 +137,72 @@ export function findChannels(channels, query) {
 function searchAction(base, grant) {
   return 'content:request:interaction:' + base + '/msx/search?grant=' + grant + '&input={INPUT}&offset={OFFSET}&limit={LIMIT}&credentials|search:2|ru|Поиск каналов|||Введите название канала|Название|36@https://msx.benzac.de/interaction/input.html';
 }
+const SEARCH_UI_PAGE = 6;
+const SEARCH_KEYS = {
+  ru: Array.from('ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ'),
+  en: Array.from('QWERTYUIOPASDFGHJKLZXCVBNM'),
+  num: Array.from('1234567890-+._')
+};
+export const newSearchState = () => ({query:'',mode:'ru',offset:0,recent:[]});
+export function applySearchKey(state, op) {
+  if (op === 'language') state.mode = state.mode === 'ru' ? 'en' : state.mode === 'en' ? 'num' : 'ru';
+  else if (op === 'clear') { state.query=''; state.offset=0; }
+  else if (op === 'delete') { state.query=Array.from(state.query).slice(0,-1).join(''); state.offset=0; }
+  else if (op === 'space') { if (state.query.length<60) state.query+=' '; state.offset=0; }
+  else if (op === 'prev') state.offset=Math.max(0,state.offset-SEARCH_UI_PAGE);
+  else if (op === 'next') state.offset=Math.min(5000,state.offset+SEARCH_UI_PAGE);
+  else if (/^recent-[0-5]$/.test(op)) {
+    const value=state.recent[Number(op.slice(-1))];
+    if (typeof value==='string') { state.query=value; state.offset=0; }
+  } else if (/^key-\d{1,2}$/.test(op)) {
+    const key=SEARCH_KEYS[state.mode]?.[Number(op.slice(4))];
+    if (!key) return false;
+    if (state.query.length<60) { state.query+=key.toLowerCase(); state.offset=0; }
+  } else return false;
+  return true;
+}
+export function nativeSearchPage(base, channels, state, extras = {state:{favorites:[],recent:[]},guide:{}}) {
+  const items = [];
+  const keyAction = op => 'execute:user:' + base + '/msx/search/ui/key?op=' + op;
+  const button = (id,layout,label,action,extra={}) => ({id,type:'button',layout,label,round:true,color:'msx-black',enumerate:false,action,...extra});
+  const label = (id,layout,headline,text) => ({id,type:'space',layout,headline,text,color:'msx-black',round:true});
+  const query=state.query.trim();
+  const matches=findChannels(channels,query);
+  const resultCount=matches.length;
+  const maxOffset=Math.max(0,Math.floor((resultCount-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE);
+  const offset=Math.min(state.offset,maxOffset);
+  items.push(label('search-field','0,0,16,1',query || 'Введите название канала',query ? 'Найдено: '+resultCount : 'Поиск обновляется после каждой буквы'));
+  SEARCH_KEYS[state.mode].forEach((key,i)=>items.push(button('key-'+i,(i%8)+','+(1+Math.floor(i/8))+',1,1',key,keyAction('key-'+i))));
+  items.push(button('language','0,6,2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'msx-blue'}));
+  items.push(button('space','2,6,4,1','Пробел',keyAction('space')));
+  items.push(button('delete','6,6,2,1','⌫',keyAction('delete')));
+  items.push(button('clear','0,7,3,1','Очистить',keyAction('clear')));
+  items.push(button('legacy','3,7,3,1','Другой ввод','execute:user:'+base+'/msx/search/start'));
+  items.push(button('back','6,7,2,1','Назад','back'));
+  if (query) {
+    matches.slice(offset,offset+SEARCH_UI_PAGE).forEach((c,i)=>{
+      const id=channelId(c), starred=extras.state.favorites.includes(id), programme=currentProgram(extras.guide,c.tvgId);
+      items.push({id:'result-'+i,type:'default',layout:'8,'+(1+i)+',8,1',round:true,color:'msx-black',
+        headline:(starred?'★ ':'')+safeText(c.name),text:programme?safeText(programme.title)+' · до '+clock.format(programme.stop):safeText(c.group),
+        truncation:'headline',action:'execute:user:'+base+'/msx/search/ui/pick/'+id,
+        options:{items:[button('favorite','0,0,8,1',starred?'Убрать из избранного':'В избранное','execute:user:'+base+'/msx/search/ui/favorite/'+id,{key:'yellow'})]}});
+    });
+    if (!resultCount) items.push(label('empty-results','8,1,8,3','Ничего не найдено','Попробуйте другое написание или часть названия.'));
+  } else {
+    if (state.recent.length) {
+      items.push(label('recent-title','8,1,8,1','Недавние запросы','Выберите, чтобы повторить'));
+      state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'8,'+(2+i)+',8,1',safeText(value),keyAction('recent-'+i))));
+    } else {
+      items.push(label('search-help','8,1,8,3','Найдите любимый канал','Начните вводить название. Результаты появятся здесь.'));
+    }
+  }
+  if (query && resultCount>SEARCH_UI_PAGE) {
+    items.push(button('prev','8,7,3,1','‹',keyAction('prev'),{enable:offset>0}));
+    items.push(label('page-count','11,7,2,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''));
+    items.push(button('next','13,7,3,1','›',keyAction('next'),{enable:offset<maxOffset}));
+  }
+  return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...dark(base),pages:[{items}]};
+}
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   return { type: 'list', headline: safeText(headline), cache: false, extension: channels.length + ' каналов', ...dark(base),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',color:'msx-black',...(base?{image:base+'/msx/art/panel.svg',imageFiller:'default',imageOverlay:0}:{}),headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
@@ -178,7 +244,7 @@ export function catalog(channels, profile, base, logout = false, extras) {
       items.unshift({id,headline:name,text:selected.length+' каналов',color,action:'content:data',data:channelPage(selected,name,base,extras)});
     }
   }
-  if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:'По названию',icon:'search',color:'#293847',action:'execute:user:' + base + '/msx/search/start'});
+  if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:'По названию',icon:'search',color:'#293847',action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
   if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', text: 'Выйти из текущего кабинета', color: '#272b32', action: 'execute:user:' + base + '/msx/logout' });
   return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channels.length + ' каналов', ...dark(base),
     template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },
@@ -282,6 +348,19 @@ export function createServer(env = process.env) {
   const loadCatalog = async (profile, channels) => {
     return catalog(channels,String(profile.name || 'Семья'),base.origin,true,await loadExtras(profile, channels));
   };
+  const nativeSearches = new Map();
+  const searchState = req => {
+    const key=hash(tokenFrom(req));
+    const now=Date.now();
+    for (const [id,entry] of nativeSearches) if (entry.expires<=now) nativeSearches.delete(id);
+    if (!nativeSearches.has(key)) {
+      while(nativeSearches.size>=128) nativeSearches.delete(nativeSearches.keys().next().value);
+      nativeSearches.set(key,{state:newSearchState(),expires:now+24*3600000});
+    }
+    const entry=nativeSearches.get(key);
+    entry.expires=now+24*3600000;
+    return entry.state;
+  };
   const searchGrants = new Map();
   const issueSearch = token => {
     const now = Date.now();
@@ -314,6 +393,37 @@ export function createServer(env = process.env) {
         res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' });
         return res.end();
       }
+      if (path === '/msx/search/ui/key' && req.method === 'POST') {
+        const profile=await getSession(req);
+        if (!profile) return send(200,actionResponse('error:Откройте IPTV заново'));
+        const state=searchState(req), op=requestUrl.searchParams.get('op') || '';
+        if (!applySearchKey(state,op)) return send(200,actionResponse('error:Неизвестная клавиша'));
+        if (op==='next') {
+          const total=findChannels(await loadChannels(profile),state.query).length;
+          state.offset=Math.min(state.offset,Math.max(0,Math.floor((total-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE));
+        }
+        return send(200,actionResponse('reload:content'));
+      }
+      const searchChoice=/^\/msx\/search\/ui\/(pick|favorite)\/([a-f0-9]{32})$/.exec(path);
+      if (searchChoice && req.method==='POST') {
+        const profile=await getSession(req);
+        if (!profile) return send(200,actionResponse('error:Откройте IPTV заново'));
+        const channels=await loadChannels(profile);
+        const channel=channels.find(c=>c.aliases.includes(searchChoice[2]));
+        if (!channel) return send(200,actionResponse('error:Канал недоступен'));
+        const prefs=readState(profile,channels), id=channelId(channel);
+        if (searchChoice[1]==='favorite') {
+          const exists=prefs.favorites.includes(id);
+          prefs.favorites=exists?prefs.favorites.filter(x=>x!==id):[id,...prefs.favorites].slice(0,100);
+          saveState(profile,prefs);
+          return send(200,actionResponse('reload:content'));
+        }
+        const state=searchState(req), query=state.query.trim();
+        if (query) state.recent=[query,...state.recent.filter(x=>x!==query)].slice(0,5);
+        prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,30);
+        saveState(profile,prefs);
+        return send(200,actionResponse('video:'+channel.url));
+      }
       if (path === '/msx/search/start' && req.method === 'POST') {
         const profile = await getSession(req);
         if (!profile) return send(200,actionResponse('error:Откройте IPTV заново'));
@@ -341,6 +451,7 @@ export function createServer(env = process.env) {
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
+        if (token) nativeSearches.delete(hash(token));
         if (sessionDir && token) await unlink(sessionPath(token)).catch(error => { if (error.code !== 'ENOENT') throw error; });
         return send(200, actionResponse('content:user:' + base.origin + '/msx/tv.json'), { 'Set-Cookie': cookie('', 0) });
       }
@@ -373,6 +484,12 @@ export function createServer(env = process.env) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
         case '/msx/home.json': return send(200, home(base.origin, filmix));
+        case '/msx/search/ui': {
+          const profile=await getSession(req);
+          if (!profile) return send(200,accessPage(base.origin,Boolean(env.TV_PROFILES_FILE)));
+          const channels=await loadChannels(profile);
+          return send(200,nativeSearchPage(base.origin,channels,searchState(req),await loadExtras(profile,channels)));
+        }
         case '/msx/search': {
           const nativeProfile = await getSession(req);
           const grant = requestUrl.searchParams.get('grant');
