@@ -375,7 +375,9 @@ export function createServer(env = process.env) {
         case '/msx/home.json': return send(200, home(base.origin, filmix));
         case '/msx/search': {
           const nativeProfile = await getSession(req);
-          const profile = nativeProfile || await searchProfile(requestUrl.searchParams.get('grant'));
+          const grant = requestUrl.searchParams.get('grant');
+          const profile = grant ? await searchProfile(grant) : nativeProfile;
+          const nativeAuthorized = nativeProfile && profile && identity(nativeProfile) === identity(profile);
           const template={type:'default',layout:'0,0,6,1',decompress:true,color:'#172330'};
           if (!profile) return send(200,{headline:'Поиск каналов',hint:'Откройте поиск заново из меню IPTV',template,items:[]});
           const query=(requestUrl.searchParams.get('input')||'').slice(0,100);
@@ -386,8 +388,8 @@ export function createServer(env = process.env) {
           const batch = matches.slice(offset,offset+limit);
           const items = batch.length ? channelPage(batch,'Поиск каналов',base.origin,await loadExtras(profile, channels))
             .items.map(({selection,...item}, i) => ({...item, id:'channel-' + (offset+i),
-              ...(nativeProfile ? {} : {action:'execute:user:' + base.origin + '/msx/remember/' + channelId(batch[i])})})) : [];
-          return send(200,{headline:'Поиск каналов',hint:'Найдено: '+matches.length,template,items});
+              ...(nativeAuthorized ? {} : {image:base.origin+'/msx/art/row.svg',imageFiller:'default',imageWidth:0,imageOverlay:0,action:'execute:user:' + base.origin + '/msx/remember/' + channelId(batch[i])})})) : [];
+          return send(200,{headline:'Поиск каналов',hint:'Найдено: '+matches.length,template,items},{'Referrer-Policy':'no-referrer'});
         }
         case '/msx/tv.json': {
           const profile = await getSession(req);
