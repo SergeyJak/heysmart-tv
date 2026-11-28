@@ -1,20 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { home, parseM3u, channelPage, createServer } from './server.mjs';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { home, parseM3u, channelPage, createServer, parseFilmixAction } from './server.mjs';
 
 test('native launcher uses two selectable service cards', () => {
-  const tiles = home('https://example.test', 'https://film.example.test/').pages[0].items;
+  const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
   assert.equal(tiles.find(x => x.id === 'tv').action, 'content:https://example.test/msx/tv.json');
-  assert.equal(tiles.find(x => x.id === 'filmix').action, 'link:https://film.example.test/');
+  assert.equal(tiles.find(x => x.id === 'filmix').action, 'menu:https://film.example.test/');
   assert.equal(tiles.filter(x => x.focus).length, 1);
+  assert.equal(tiles.filter(x => x.action).length, 2);
+  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
 test('parse M3U attributes, commas and skip unsafe protocols', () => {
   const list = parseM3u('#EXTM3U\r\n#EXTINF:-1 group-title="News, local",Channel, HD\r\nhttps://example.test/live.m3u8\r\n#EXTINF:-1,Bad\r\nfile:///tmp/test\r\n');
   assert.deepEqual(list, [{name:'Channel, HD',group:'News, local',url:'https://example.test/live.m3u8'}]);
   assert.equal(channelPage(list).items[0].action, 'video:https://example.test/live.m3u8');
-  assert.equal(channelPage([]).pages[0].items[0].id, 'setup');
+  assert.equal(channelPage([]).items.length, 0);
 });
 test('reject private playlist without explicit private-network mode', () => {
   assert.throws(() => createServer({ TV_PLAYLIST_FILE: '/private/list.m3u' }), /Private playlists/);
@@ -35,6 +40,40 @@ test('HTTP routes and safe unconfigured default', async t => {
   const tv = await fetch(base + '/msx/tv.json');
   assert.equal(tv.headers.get('cache-control'), 'no-store');
   assert.equal((await tv.json()).pages[0].items[0].id, 'setup');
+  assert.equal((await fetch(base + '/msx/art/tv.svg')).headers.get('content-type'), 'image/svg+xml');
   assert.equal((await fetch(base + '/missing')).status, 404);
   assert.equal((await fetch(base + '/health', {method:'POST'})).status, 405);
+});
+
+test('Filmix requires a verified HTTPS MSX action', () => {
+  assert.equal(parseFilmixAction('menu:https://film.example.test/menu.json'), 'menu:https://film.example.test/menu.json');
+  assert.throws(() => parseFilmixAction('menu:http://film.example.test/menu.json'));
+  assert.throws(() => parseFilmixAction('link:https://user:pass@film.example.test/'));
+});
+test('private access never exposes a catalog before code entry', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'heysmart-test-'));
+  t.after(() => rm(dir, {recursive:true,force:true}));
+  const playlist = join(dir, 'test.m3u'), profiles = join(dir, 'profiles.json');
+  await writeFile(playlist, '#EXTM3U\n#EXTINF:-1 group-title="News",Test\nhttps://example.test/secret/live.m3u8\n#EXTINF:-1,External\nhttps://external.test/source.m3u8\n');
+  await writeFile(profiles, JSON.stringify([{name:'Family',code:'0123456789abcdef',playlist}]));
+  assert.throws(() => createServer({TV_PROFILES_FILE:profiles}), /HTTPS/);
+  const server = createServer({PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const page = await (await fetch(base+'/msx/tv.json')).text();
+  assert.ok(page.includes('execute:code:'));
+  assert.ok(!page.includes('/secret/'));
+  assert.equal((await fetch(base+'/msx/access?code=0123456789abcdef')).status,404);
+  const submit = async code => (await (await fetch(base+'/msx/access',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:JSON.stringify({code})})).json()).response.data;
+  const denied = await submit('ffffffffffffffff');
+  assert.match(denied.action,/^error:/);
+  assert.ok(!JSON.stringify(denied).includes('/secret/'));
+  const allowed = await submit('0123456789abcdef');
+  assert.equal(allowed.action,'content:data');
+  assert.equal(allowed.data.items[0].data.items[0].action,'video:https://example.test/secret/live.m3u8');
+  assert.ok(!JSON.stringify(allowed).includes('external.test'));
+  for(let i=0;i<10;i++) await submit('ffffffffffffffff');
+  assert.match((await submit('0123456789abcdef')).action,/Слишком много/);
 });
