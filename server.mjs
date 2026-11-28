@@ -87,7 +87,7 @@ const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',h
 export function guidePreview(channel, guide, now = Date.now()) {
   const programmes = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) && Array.isArray(guide[channel.tvgId]) ? guide[channel.tvgId] : [];
   const entries = programmes.filter(p=>p && typeof p.title==='string' && Number.isFinite(p.start) && Number.isFinite(p.stop) && p.start<p.stop && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
-  return {headline:safeText(channel.name),text:entries.length ? entries.map(p=> (p.start<=now?'В ЭФИРЕ  ':'')+clock.format(p.start)+' – '+clock.format(p.stop)+'{br}'+safeText(p.title)).join('{br}{br}') : 'Телепрограмма недоступна для этого канала.'};
+  return {headline:safeText(channel.name),text:entries.length ? entries.map(p=> (p.start<=now?'В ЭФИРЕ  ':'')+clock.format(p.start)+' – '+clock.format(p.stop)+'{br}'+safeText(p.title).slice(0,75)).join('{br}{br}') : 'Телепрограмма недоступна для этого канала.'};
 }
 export function findChannels(channels, query) {
   const normalize = s => s.normalize('NFKC').toLowerCase().replace(/ё/g,'е').trim();
@@ -107,15 +107,14 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const programme = currentProgram(extras?.guide, c.tvgId, now);
       const starred = extras?.state.favorites.includes(id);
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
-        text: programme ? safeText(programme.title) : 'Нет данных EPG',
+        text: programme ? safeText(programme.title) + ' · до ' + clock.format(programme.stop) : 'Нет данных EPG',
         selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:'#78c9ce',progressBackColor:'#39424a',live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: '#101820' } : {}),
         playerLabel: safeText(c.name), action: 'video:' + c.url,
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
-          {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id},
-          {type:'button',layout:'0,2,8,1',label:'Поиск канала',icon:'search',action:'[back|' + searchAction(base) + ']'}
+          {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id}
         ] } } : {})
       };
     }) : [{id:'empty',headline:'Пока здесь пусто',text:'Добавьте канал через меню',type:'space'}] };
