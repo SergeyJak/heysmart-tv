@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels } from './server.mjs';
+import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels, nativeSearchPage, newSearchState, applySearchKey } from './server.mjs';
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
@@ -127,7 +127,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   const found = await (await fetch(base+searchPath,{headers:{Cookie:cookie}})).json();
   assert.equal(found.items.length,1);
   assert.equal(found.items[0].action,group.data.items[0].action);
-  assert.equal(content.items.find(x=>x.id==='search').action,'execute:user:https://example.test/msx/search/start');
+  assert.equal(content.items.find(x=>x.id==='search').action,'[settings:rounded_style:1|content:user:https://example.test/msx/search/ui]');
   const begin=await fetch(base+'/msx/search/start',{method:'POST',headers:{Cookie:cookie}});
   const launch=(await begin.json()).response.data.action;
   assert.ok(launch.includes('&credentials'));
@@ -243,4 +243,48 @@ test('single column, focused guide, progress and name search', () => {
   assert.deepEqual(findChannels([second],'первый'),[second]);
   assert.deepEqual(findChannels([second],'   '),[]);
   assert.equal(guidePreview(channel,guide,now).headline,channel.name);
+});
+
+test('native keyboard updates suggestions for Russian, English, numbers and paging', () => {
+  const base='https://example.test';
+  const channels=Array.from({length:8},(_,i)=>({name:'Теория '+(i+1),group:'Кино',url:base+'/channel/'+i}));
+  const state=newSearchState();
+  const page=()=>nativeSearchPage(base,channels,state).pages[0].items;
+  const press=label=>{
+    const button=page().find(i=>i.id.startsWith('key-')&&i.label===label);
+    assert.ok(button);
+    assert.equal(applySearchKey(state,button.id),true);
+  };
+  press('Т'); press('Е'); press('О');
+  assert.equal(state.query,'тео');
+  assert.equal(page().filter(i=>i.id.startsWith('result-')).length,6);
+  assert.equal(page().find(i=>i.id==='result-0').headline,'Теория 1');
+  applySearchKey(state,'next');
+  assert.equal(page().filter(i=>i.id.startsWith('result-')).length,2);
+  applySearchKey(state,'delete');
+  assert.equal(state.query,'те');
+  assert.equal(state.offset,0);
+  applySearchKey(state,'clear');
+  applySearchKey(state,'language');
+  press('A');
+  assert.equal(state.query,'a');
+  applySearchKey(state,'language');
+  press('1');
+  assert.equal(state.query,'a1');
+  assert.equal(applySearchKey(state,'key-99'),false);
+  assert.ok(page().some(i=>i.id==='empty-results'));
+  applySearchKey(state,'clear');
+  state.recent=['теория'];
+  assert.ok(page().some(i=>i.id==='recent-0'));
+  applySearchKey(state,'recent-0');
+  assert.equal(state.query,'теория');
+  const layouts=page().map(i=>i.layout.split(',').map(Number));
+  for (let i=0;i<layouts.length;i++) {
+    const [x,y,w,h]=layouts[i];
+    assert.ok(x>=0&&y>=0&&x+w<=16&&y+h<=8);
+    for(let j=0;j<i;j++){
+      const [a,b,c,d]=layouts[j];
+      assert.ok(x+w<=a||a+c<=x||y+h<=b||b+d<=y);
+    }
+  }
 });
