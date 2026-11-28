@@ -26,7 +26,10 @@ test('HTTP routes and safe unconfigured default', async t => {
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
   const start = await (await fetch(base + '/msx/start.json')).json();
-  assert.equal(start.parameter, 'content:{PREFIX}{SERVER}/msx/home.json');
+  assert.equal(start.parameter, 'content:http://localhost:8080/msx/home.json');
+  for (const path of ['/msx/start.json', '/msx/home.json', '/msx/tv.json']) {
+    assert.equal((await fetch(base + path + '?_=' + Date.now())).status, 200);
+  }
   const launcher = await (await fetch(base + '/msx/home.json')).json();
   assert.equal(launcher.headline, 'HeySmart TV');
   const tv = await fetch(base + '/msx/tv.json');
