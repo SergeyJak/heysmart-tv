@@ -318,6 +318,21 @@ test('native keyboard updates suggestions for Russian, English, numbers and pagi
   }
 });
 
+test('every displayed search key enters its label once in each layout', () => {
+  const characters = {ru:'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', en:'ABCDEFGHIJKLMNOPQRSTUVWXYZ', num:'0123456789-+._'};
+  for (const [mode, expected] of Object.entries(characters)) {
+    const state = {...newSearchState(), mode};
+    const items = nativeSearchPage('https://example.test', [], state).pages[0].items;
+    const keys = items.filter(item => item.id.startsWith('key-'));
+    assert.deepEqual(keys.map(key => key.headline).sort(), Array.from(expected).sort());
+    for (const key of keys) {
+      state.query = '';
+      assert.ok(applySearchKey(state, new URL(key.action.slice('execute:user:'.length)).searchParams.get('op')));
+      assert.equal(state.query, key.headline.toLowerCase());
+    }
+  }
+});
+
 test('search layout has no overlaps in all keyboard and result states', () => {
   const base='https://example.test';
   const channels=Array.from({length:10},(_,i)=>({name:'Cinema '+i,group:'Movies',url:base+'/channel/'+i}));

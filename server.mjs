@@ -139,11 +139,15 @@ function searchAction(base, grant) {
   return 'content:request:interaction:' + base + '/msx/search?grant=' + grant + '&input={INPUT}&offset={OFFSET}&limit={LIMIT}&credentials|search:2|ru|Поиск каналов|||Введите название канала|Название|36@https://msx.benzac.de/interaction/input.html';
 }
 const SEARCH_UI_PAGE = 3;
-const SEARCH_KEYS = {
-  ru: Array.from('ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ'),
-  en: Array.from('QWERTYUIOPASDFGHJKLZXCVBNM'),
-  num: Array.from('1234567890-+._')
+// Alphabetical rows fit the nine-column TV grid without splitting a QWERTY row.
+const SEARCH_ROWS = {
+  ru: ['АБВГДЕЁЖЗ', 'ИЙКЛМНОПР', 'СТУФХЦЧШЩ', 'ЪЫЬЭЮЯ'],
+  en: ['ABCDEFGHI', 'JKLMNOPQR', 'STUVWXYZ'],
+  num: ['123-', '456+', '789.', '0_']
 };
+const SEARCH_KEYS = Object.fromEntries(
+  Object.entries(SEARCH_ROWS).map(([mode, rows]) => [mode, Array.from(rows.join(''))])
+);
 export const newSearchState = () => ({query:'',mode:'ru',offset:0,recent:[]});
 export function applySearchKey(state, op) {
   if (op === 'language') state.mode = state.mode === 'ru' ? 'en' : state.mode === 'en' ? 'num' : 'ru';
@@ -165,26 +169,37 @@ export function applySearchKey(state, op) {
 export function nativeSearchPage(base, channels, state, extras = {state:{favorites:[],recent:[]},guide:{}}) {
   const items = [];
   const keyAction = op => 'execute:user:' + base + '/msx/search/ui/key?op=' + op;
-  const button = (id,layout,label,action,extra={}) => ({id,type:'default',layout,headline:label,alignment:'center',centration:'text',round:true,color:'msx-black',enumerate:false,action,...extra});
+  const button = (id,layout,label,action,extra={}) => ({id,type:'default',layout,headline:label,alignment:'center',centration:'text',round:true,color:'#233446',enumerate:false,action,...extra});
   const label = (id,layout,headline,text) => ({id,type:'space',layout,headline,text,color:'msx-black',round:true});
   const query=state.query.trim();
   const matches=findChannels(channels,query);
   const resultCount=matches.length;
   const maxOffset=Math.max(0,Math.floor((resultCount-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE);
   const offset=Math.min(state.offset,maxOffset);
-  items.push({...label('search-field','0,0,12,1',query || 'Введите название канала',''),centration:'text',truncation:'headline'});
-  items.push({...label('search-count','12,0,4,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text',alignment:'center'});
-  SEARCH_KEYS[state.mode].forEach((key,i)=>items.push(button('key-'+i,(i%9)+','+(1+Math.floor(i/9))+',1,1',key,keyAction('key-'+i))));
-  items.push(button('language','0,5,2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'msx-blue'}));
-  items.push(button('space','2,5,4,1','Пробел',keyAction('space')));
-  items.push(button('delete','6,5,3,1','Стереть',keyAction('delete')));
-  items.push(button('clear','0,6,3,1','Очистить',keyAction('clear')));
-  items.push(button('legacy','3,6,3,1','Другой ввод','execute:user:'+base+'/msx/search/start'));
-  items.push(button('back','6,6,3,1','Назад','back'));
+  items.push({...label('search-field','0,0,9,1',query || 'Введите название канала',''),centration:'text',truncation:'headline'});
+  items.push({...label('search-count','9,0,7,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text'});
+  const rows = SEARCH_ROWS[state.mode];
+  let keyIndex = 0;
+  rows.forEach((row, y) => {
+    const width = state.mode === 'num' ? 2 : 1;
+    const start = Math.floor((9 - row.length * width) / 2);
+    Array.from(row).forEach((key, x) => {
+      const id = 'key-' + keyIndex++;
+      items.push(button(id, [start + x * width, y + 1, width, 1].join(','), key, keyAction(id)));
+    });
+  });
+  const editRow = rows.length + 1;
+  const utility = {color:'#192633'};
+  items.push(button('language','0,'+editRow+',2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'#145963'}));
+  items.push(button('space','2,'+editRow+',4,1','Пробел',keyAction('space'),utility));
+  items.push(button('delete','6,'+editRow+',3,1','Стереть',keyAction('delete'),utility));
+  items.push(button('clear','0,'+(editRow+1)+',3,1','Очистить',keyAction('clear'),utility));
+  items.push(button('legacy','3,'+(editRow+1)+',3,1','Другой ввод','execute:user:'+base+'/msx/search/start',utility));
+  items.push(button('back','6,'+(editRow+1)+',3,1','Назад','back',utility));
   if (query) {
     matches.slice(offset,offset+SEARCH_UI_PAGE).forEach((c,i)=>{
       const id=channelId(c), starred=extras.state.favorites.includes(id), programme=currentProgram(extras.guide,c.tvgId);
-      items.push({id:'result-'+i,type:'default',layout:'9,'+(1+2*i)+',7,2',round:true,color:'msx-black',
+      items.push({id:'result-'+i,type:'default',layout:'9,'+(1+2*i)+',7,2',round:true,color:'#16232f',
         headline:(starred?'★ ':'')+safeText(c.name),text:programme?safeText(programme.title)+' · до '+clock.format(programme.stop):safeText(c.group),
         centration:'text',truncation:'headline|text',action:'execute:user:'+base+'/msx/search/ui/pick/'+id,
         options:{items:[{type:'button',id:'favorite',layout:'0,0,8,1',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:'+base+'/msx/search/ui/favorite/'+id,key:'yellow'}]}});
@@ -193,15 +208,15 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   } else {
     if (state.recent.length) {
       items.push(({...label('recent-title','9,1,7,1','Недавние запросы',''),centration:'text'}));
-      state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'9,'+(2+i)+',7,1',safeText(value),keyAction('recent-'+i))));
+      state.recent.slice(0,5).forEach((value,i)=>items.push(button('recent-'+i,'9,'+(2+i)+',7,1',safeText(value),keyAction('recent-'+i),{alignment:'left',truncation:'headline'})));
     } else {
       items.push(label('search-help','9,1,7,3','Найдите любимый канал','Начните вводить название. Результаты появятся здесь.'));
     }
   }
   if (query && resultCount>SEARCH_UI_PAGE) {
-    items.push(button('prev','9,7,2,1','‹',keyAction('prev'),{enable:offset>0}));
-    items.push(({...label('page-count','11,7,2,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''),centration:'text',alignment:'center'}));
-    items.push(button('next','13,7,3,1','Далее',keyAction('next'),{enable:offset<maxOffset}));
+    items.push(button('prev','9,7,2,1','Назад',keyAction('prev'),{enable:offset>0}));
+    items.push(({...label('page-count','11,7,3,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''),centration:'text',alignment:'center'}));
+    items.push(button('next','14,7,2,1','Далее',keyAction('next'),{enable:offset<maxOffset}));
   }
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',background:base+'/msx/art/search-bg.png',transparent:2,pages:[{items}]};
 }
