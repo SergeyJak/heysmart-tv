@@ -66,9 +66,9 @@ export function createServer(env = process.env) {
     };
     if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
     try {
-      switch (req.url) {
+      switch (new URL(req.url, 'http://localhost').pathname) {
         case '/health': return send(200, { ok: true, version: VERSION });
-        case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:{PREFIX}{SERVER}/msx/home.json' });
+        case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
         case '/msx/home.json': return send(200, home(base.origin, filmix?.href));
         case '/msx/tv.json': {
           const text = env.TV_PLAYLIST_FILE ? await readFile(env.TV_PLAYLIST_FILE, 'utf8') : '';
