@@ -173,7 +173,7 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   const maxOffset=Math.max(0,Math.floor((resultCount-1)/SEARCH_UI_PAGE)*SEARCH_UI_PAGE);
   const offset=Math.min(state.offset,maxOffset);
   items.push({...label('search-field','0,0,12,1',query || 'Введите название канала',''),centration:'text',truncation:'headline'});
-  items.push({...label('result-count','12,0,4,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text',alignment:'center'});
+  items.push({...label('search-count','12,0,4,1',query?'Найдено: '+resultCount:'Живой поиск',''),centration:'text',alignment:'center'});
   SEARCH_KEYS[state.mode].forEach((key,i)=>items.push(button('key-'+i,(i%9)+','+(1+Math.floor(i/9))+',1,1',key,keyAction('key-'+i))));
   items.push(button('language','0,5,2,1',state.mode==='ru'?'RU':state.mode==='en'?'EN':'123',keyAction('language'),{color:'msx-blue'}));
   items.push(button('space','2,5,4,1','Пробел',keyAction('space')));
