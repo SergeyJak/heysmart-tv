@@ -40,11 +40,51 @@ function makeBackdrop() {
 }
 export const backgroundPng=makeBackdrop();
 
+// Keep the horizon and focal points inside the centre crop of both MSX cards.
+const liveScene = `
+  <defs>
+    <linearGradient id="sky" x2=".9" y2=".8"><stop stop-color="#103445"/><stop offset=".62" stop-color="#19676d"/><stop offset="1" stop-color="#67b697"/></linearGradient>
+    <linearGradient id="ridge" x2=".2" y2="1"><stop stop-color="#338a83"/><stop offset="1" stop-color="#15444d"/></linearGradient>
+    <pattern id="water" width="30" height="13" patternUnits="userSpaceOnUse"><path d="M2 6h15" stroke="#87d6c7" stroke-opacity=".35" stroke-width="2"/></pattern>
+  </defs>
+  <rect width="960" height="540" fill="url(#sky)"/>
+  <g transform="translate(690 209)" fill="none" stroke="#a1ebd2">
+    <circle r="125" opacity=".16"/><circle r="105" opacity=".36"/><circle r="85" opacity=".6"/>
+    <circle r="67" fill="#bbf6d4" stroke="none"/>
+  </g>
+  <path d="M0 213Q108 198 243 273T526 273Q617 228 683 234T960 169V540H0Z" fill="url(#ridge)"/>
+  <path d="M0 273Q168 244 296 306T620 302T960 229V540H0Z" fill="#18565d"/>
+  <path d="M0 306Q173 271 358 330T700 312T960 270V540H0Z" fill="#123c48"/>
+  <path d="M0 371Q188 337 376 369T718 347T960 306V540H0Z" fill="#297078"/>
+  <path d="M345 370Q560 401 722 349L839 343Q688 391 567 430Z" fill="url(#water)"/>
+  <path d="M0 361Q119 330 277 389T612 444T960 404V540H0Z" fill="#102f3c"/>`;
+
+const cinemaScene = `
+  <defs>
+    <linearGradient id="sky" x2=".9" y2="1"><stop stop-color="#201d42"/><stop offset=".5" stop-color="#593962"/><stop offset="1" stop-color="#b06e76"/></linearGradient>
+    <linearGradient id="orb" x2=".8" y2=".8"><stop stop-color="#ffdcab"/><stop offset=".57" stop-color="#e99fa3"/><stop offset="1" stop-color="#a36993"/></linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#sky)"/>
+  <g fill="#ffe9db"><circle cx="227" cy="103" r="2"/><circle cx="424" cy="58" r="1.6"/><circle cx="354" cy="167" r="2.5"/><circle cx="736" cy="86" r="1.8"/><circle cx="782" cy="243" r="2"/><circle cx="288" cy="212" r="1.5"/></g>
+  <g transform="translate(551 198) rotate(-23)">
+    <ellipse rx="179" ry="35" fill="none" stroke="#eaacb1" stroke-width="4"/>
+    <circle r="92" fill="url(#orb)"/>
+    <path d="M-179 0a179 35 0 0 0 358 0" fill="none" stroke="#ffddba" stroke-width="8"/>
+    <path d="M-191 0a191 42 0 0 0 382 0" fill="none" stroke="#dba9b4" stroke-width="2"/>
+  </g>
+  <path d="M0 287L129 254 290 344 411 303 493 335 675 264 771 293 960 234V540H0Z" fill="#654365"/>
+  <path d="M0 269L171 311 264 374 454 391 655 327 730 347 960 282V540H0Z" fill="#432e50"/>
+  <path d="M0 336L160 328 293 402 539 424 733 372 960 408V540H0Z" fill="#2b263f"/>`;
+
 export function heroArt(kind) {
-  const film=kind==='filmix', base=film?'#211B35':'#112A32', bright=film?'#AB92F4':'#55E6CA';
-  const graphic=film
-    ? '<g transform="translate(555 112) rotate(-9 135 110)" fill="none" stroke="'+bright+'" stroke-width="7"><rect x="0" y="52" width="276" height="178" rx="24"/><path d="M0 52V8h276v44M48 8l33 44m43-44 33 44m43-44 33 44"/><path d="M112 94l76 47-76 47z" fill="'+bright+'" stroke="none"/></g>'
-    : '<g fill="none" stroke="'+bright+'" stroke-width="7"><rect x="537" y="103" width="304" height="183" rx="26"/><path d="M600 321h174M687 286v35"/><path d="M649 153l91 42-91 46z" fill="'+bright+'" stroke="none"/></g>';
-  // Static first frame remains legible when the platform does not support SVG SMIL.
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><defs><radialGradient id="glow"><stop stop-color="'+bright+'" stop-opacity=".2"/><stop offset="1" stop-color="'+bright+'" stop-opacity="0"/></radialGradient><linearGradient id="bg" x2="1" y2="1"><stop stop-color="'+base+'"/><stop offset="1" stop-color="#101621"/></linearGradient></defs><rect width="960" height="540" fill="url(#bg)"/><ellipse cx="740" cy="180" rx="430" ry="330" fill="url(#glow)" opacity=".75"><animate attributeName="opacity" values=".75;1;.75" dur="8s" repeatCount="2" fill="freeze"/></ellipse>'+graphic+'<path d="M44 44h98" stroke="'+bright+'" stroke-width="5" stroke-linecap="round" opacity=".85"/></svg>';
+  const cinema = kind === 'filmix';
+  const scene = cinema ? cinemaScene : liveScene;
+  const light = cinema ? '#ffd4ac' : '#b4f9dc';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+    <defs><radialGradient id="light"><stop stop-color="${light}" stop-opacity=".25"/><stop offset="1" stop-color="${light}" stop-opacity="0"/></radialGradient></defs>
+    ${scene}
+    <ellipse cx="${cinema ? 551 : 690}" cy="200" rx="250" ry="190" fill="url(#light)" opacity=".65">
+      <animate attributeName="opacity" values=".65;1;.65" dur="8s" repeatCount="2" fill="freeze"/>
+    </ellipse>
+  </svg>`;
 }

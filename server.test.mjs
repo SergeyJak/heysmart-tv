@@ -14,7 +14,7 @@ test('native launcher uses two selectable service cards', () => {
   assert.equal(tiles.filter(x => x.action).length, 4);
   assert.match(tiles.find(x=>x.id==='effects').action,/settings:animate:2/);
   assert.match(tiles.find(x=>x.id==='no-effects').action,/settings:animate:0/);
-  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=7');
+  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=8');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
 test('parse M3U attributes, commas and skip unsafe protocols', () => {

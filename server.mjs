@@ -32,17 +32,24 @@ const card = (id, layout, title, color, action, extra = {}) =>
   ({ id, type: 'default', layout, title, round: true, color, action, ...extra });
 
 export function home(base, filmixAction, recent = []) {
-  return { type: 'pages', headline: 'HeySmart TV', extension: 'МЕДИА • ДОМА · ' + clock.format(Date.now()),
+  const history = recent.slice(0, 3).map((channel, index) => ({
+    id: 'home-recent-' + index, type: 'default', layout: `${3 + index * 3},4,3,1`,
+    headline: safeText(channel.name), color: theme.surface, round: true,
+    centration: 'text', truncation: 'headline',
+    action: 'execute:user:' + base + '/msx/remember/' + channelId(channel)
+  }));
+  return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
     ...backdrop(base), cache: false,
     pages: [{ items: [
-      { id: 'intro', type: 'space', layout: '0,0,12,1', headline: 'Что смотрим сегодня?', text: tone('Прямой эфир и кино') },
-      card('tv', '0,1,6,3', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
-        { image: base + '/msx/art/tv.svg?v=7', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир · Каналы', focus: true }),
-      card('filmix', '6,1,6,3', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg?v=7', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы · Сериалы' }),
-      ...(recent.length ? recent.slice(0,3).map((c,i)=>card('home-recent-'+i,`${i*4},4,4,1`,safeText(c.name),theme.surface,'execute:user:'+base+'/msx/remember/'+channelId(c),{truncation:'title'})) : [{id:'home-hint',type:'space',layout:'0,4,12,1',headline:'Ваше домашнее медиа',text:tone('Недавние каналы появятся после просмотра')}]),
-      {id:'effects',type:'default',layout:'0,5,6,1',headline:'Плавные эффекты',centration:'text',color:theme.utility,action:effectsAction},
-      {id:'no-effects',type:'default',layout:'6,5,6,1',headline:'Без переходов',centration:'text',color:theme.utility,action:noEffectsAction}
+      card('tv', '0,0,7,4', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
+        { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
+      card('filmix', '7,0,5,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
+        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' }),
+      {id:'history-label', color:'transparent', type:'space', layout:'0,4,3,1', headline:'Вы смотрели', centration:'text'},
+      ...(history.length ? history : [{id:'home-hint', color:'transparent', type:'space', layout:'3,4,9,1', headline:tone('Здесь появятся недавно открытые каналы'), centration:'text'}]),
+      {id:'effects-label',color:'transparent',type:'space',layout:'0,5,3,1',headline:'Переходы',centration:'text'},
+      {id:'effects',type:'default',layout:'3,5,3,1',headline:'Плавные',centration:'text',round:true,color:theme.utility,action:effectsAction},
+      {id:'no-effects',type:'default',layout:'6,5,3,1',headline:'Мгновенные',centration:'text',round:true,color:theme.utility,action:noEffectsAction}
     ] }] };
 }
 
