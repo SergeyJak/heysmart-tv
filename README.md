@@ -46,3 +46,8 @@ python3 tools/refresh_profile_epg.py ~/.config/heysmart-tv/profiles.json --profi
 This writes a private index and configures its path, without printing subscription URLs or restarting either service. Reopen IPTV to see the updated EPG. For periodic refresh, run the same command without --configure every 30 minutes. If the header lacks a matching URL, use the local XMLTV procedure above. Do not copy EPG between cabinets. Rebuild failures preserve the old index.
 
 For a batch refresh, omit `--profile`. Periodic runs skip profiles without an index. If an individual feed fails, the command processes the remaining profiles and returns a nonzero exit status.
+
+## Search compatibility (0.5.1)
+Search opens through an authenticated native MSX server action. It issues a random, in-memory, search-only grant for 10 minutes, bound to the existing profile session. Opening a new search replaces the previous grant for that session. This permits the input plugin to list matching channel names even when its HTTP requests do not carry the main application's cookie. Without the native session, results contain no stream URLs and use the authenticated native remember/play action instead. Playback and favorites still require a valid session and profile membership. Grants expire on logout, code rotation, process restart or timeout. Do not log full search request URLs. No configuration migration needed. Physical TV verification of the plugin-to-native playback transition is required.
+
+The channel list and EPG panel use dark local artwork, MSX black surfaces and teal progress indicators; category gradients are toned down. No change to native channel layout or playback from categories.
