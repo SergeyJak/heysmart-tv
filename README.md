@@ -24,3 +24,13 @@ TV → Television → Enter personal code. The first login uses a correct code v
 ## Next
 - Confirm native artwork rendering, Filmix startup/back and authorized IPTV playback on actual TVs.
 - Validate persistent sessions on actual TVs, then add EPG, favorites, search, client playback recovery/telemetry. Channel logos are shown only for valid HTTPS tvg-logo attributes without credentials or query parameters; older playlists without logos still work.
+
+## Favorites and recent selections (0.4.0)
+Open a channel's context menu (Menu key) and choose "В избранное" or "Смотреть и запомнить". The latter records the selected channel and opens native playback. Ordinary OK playback remains unchanged and is not automatically recorded yet. Return to the home screen and open Television again to refresh the lists. Preferences are saved atomically per profile under TV_PROFILES_FILE.preferences (owner-only). The most recent 30 manually remembered selections and up to 100 favorites are retained. Session cookies are required for these actions.
+
+## Current programme (optional)
+Use the existing cabinet's trusted local XMLTV or gzip file. Run:
+```sh
+python3 tools/epg_index.py /path/to/cabinet.xml.gz /path/to/private/epg-index.json
+```
+Add an optional `epgIndex` absolute path to the corresponding profile object in profiles.json, keeping its existing fields. Rebuild the index periodically (e.g. every 30 minutes) from the refreshed XMLTV file; use the matching cabinet, not another cabinet's EPG. The current programme matches exact M3U tvg-id values and XMLTV channel IDs, falls back to LIVE if missing or expired, and is updated on reentering the IPTV screen. No downloads or gateway restarts are performed by this script. Full schedule and automatic playback tracking are future work.
