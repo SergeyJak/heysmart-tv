@@ -11,8 +11,10 @@ test('native launcher uses two selectable service cards', () => {
   assert.equal(tiles.find(x => x.id === 'tv').action, 'content:user:https://example.test/msx/tv.json');
   assert.equal(tiles.find(x => x.id === 'filmix').action, 'menu:https://film.example.test/');
   assert.equal(tiles.filter(x => x.focus).length, 1);
-  assert.equal(tiles.filter(x => x.action).length, 2);
-  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=3');
+  assert.equal(tiles.filter(x => x.action).length, 4);
+  assert.match(tiles.find(x=>x.id==='effects').action,/settings:animate:2/);
+  assert.match(tiles.find(x=>x.id==='no-effects').action,/settings:animate:0/);
+  assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=7');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
 test('parse M3U attributes, commas and skip unsafe protocols', () => {
@@ -173,6 +175,13 @@ test('remembered profile survives process restart and logout revokes it', async 
   const saved = JSON.parse(await get(cookie)).items;
   assert.equal(saved.find(x=>x.id==='favorites').data.items[0].action,group.data.items[0].action);
   assert.equal(saved.find(x=>x.id==='recent').data.items[0].action,group.data.items[0].action);
+  const privateHome=await (await fetch(base+'/msx/home.json',{headers:{Cookie:cookie}})).json();
+  const recentTile=privateHome.pages[0].items.find(x=>x.id==='home-recent-0');
+  assert.ok(recentTile);
+  assert.match(recentTile.action,/\/msx\/remember\/[0-9a-f]{32}$/);
+  assert.ok(!JSON.stringify(privateHome).includes('/private/live.m3u8'));
+  const publicHome=await (await fetch(base+'/msx/home.json')).json();
+  assert.ok(!publicHome.pages[0].items.some(x=>x.id.startsWith('home-recent-')));
   assert.equal((await post(favoritePath,true)).status,200);
   assert.equal(JSON.parse(await get(cookie)).items.find(x=>x.id==='favorites').data.items[0].id,'empty');
   assert.ok(!(await get()).includes('/private/live.m3u8'));
@@ -261,8 +270,10 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.items[0].selection.action,'update:content:overlay:guide');
   assert.match(page.items[0].selection.data.text,/Следующий фильм/);
   assert.equal(page.items[1].progress,-1);
-  assert.equal(page.items[1].image,'https://example.test/msx/art/row.svg');
-  assert.equal(page.overlay.items[0].image,'https://example.test/msx/art/panel.svg');
+  assert.equal(page.items[1].image,undefined);
+  assert.equal(page.template.color,'#151E2B');
+  assert.equal(page.overlay.items[0].image,undefined);
+  assert.equal(page.overlay.items[0].color,'#101923');
   assert.equal(page.items[0].action,'video:'+channel.url);
   assert.deepEqual(findChannels([channel,second],'КИНО hd'),[channel]);
   assert.deepEqual(findChannels([second],'первый'),[second]);
@@ -338,7 +349,7 @@ test('search layout has no overlaps in all keyboard and result states', () => {
   const channels=Array.from({length:10},(_,i)=>({name:'Cinema '+i,group:'Movies',url:base+'/channel/'+i}));
   for(const mode of ['ru','en','num']) for(const query of ['','cin','none']) for(const recent of [[],['cin','news']]){
     const page=nativeSearchPage(base,channels,{...newSearchState(),mode,query,recent});
-    assert.equal(page.background,base+'/msx/art/search-bg.png');
+    assert.equal(page.background,base+'/msx/art/midnight.png?v=1');
     const layouts=page.pages[0].items.map(i=>i.layout.split(',').map(Number));
     for(let i=0;i<layouts.length;i++){
       const [x,y,w,h]=layouts[i];
@@ -349,4 +360,26 @@ test('search layout has no overlaps in all keyboard and result states', () => {
       }
     }
   }
+});
+
+test('Midnight theme has valid artwork, private quick actions and no decorative image in channel text', async () => {
+  const {backgroundPng,heroArt,midnight}=await import('./theme.mjs');
+  const {inflateSync}=await import('node:zlib');
+  assert.equal(backgroundPng.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  const width=backgroundPng.readUInt32BE(16),height=backgroundPng.readUInt32BE(20);
+  const compressed=[];
+  for(let offset=8;offset<backgroundPng.length;){
+    const size=backgroundPng.readUInt32BE(offset);
+    const type=backgroundPng.toString('ascii',offset+4,offset+8);
+    if(type==='IDAT')compressed.push(backgroundPng.subarray(offset+8,offset+8+size));
+    offset+=size+12;
+  }
+  assert.equal(inflateSync(Buffer.concat(compressed)).length,(width*3+1)*height);
+  assert.ok(backgroundPng.length<100000);
+  assert.match(heroArt('tv'),/repeatCount="2"/);
+  const c={name:'Test',group:'Кино',url:'https://example.test/private/index.m3u8'};
+  const data=home('https://example.test',null,[c]);
+  assert.equal(data.pages[0].items.find(x=>x.id==='home-recent-0').action,'execute:user:https://example.test/msx/remember/'+channelId(c));
+  assert.ok(!JSON.stringify(data).includes('/private/index.m3u8'));
+  assert.equal(channelPage([c],'Кино','https://example.test').template.color,midnight.surface);
 });
