@@ -142,7 +142,8 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await fetch(base+'/msx/player/'+'0'.repeat(32),{headers:{Cookie:cookie}})).status,404);
   const getPanel = async suffix => (await (await fetch(base+panelPath+suffix,{headers:{Cookie:cookie}})).json()).pages[0].items;
   const panel = await getPanel('?list=1');
-  assert.deepEqual(panel.map(item=>item.id),['programme','favorite','channels']);
+  assert.deepEqual(panel.map(item=>item.id),['programme','favorite']);
+  assert.deepEqual(panel.filter(item=>item.action).map(item=>item.id),['favorite']);
   assert.equal(panel[0].headline,'{str:#FFFFFF:Ночной рейс}');
   assert.match(panel[0].text,/В эфире.*Cinema/);
   assert.equal(panel[1].headline,'★ В избранном');
@@ -301,8 +302,14 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.overlay.items[0].color,'#101923');
   assert.equal(page.items[0].action,'video:'+channel.url);
   assert.equal(page.items[0].properties['trigger:load'],'player:hide');
-  assert.match(page.items[0].properties['control:action'],/player:content:user:.*\?list=1$/);
-  assert.equal(page.items[0].properties['button:content:key'],'blue');
+  const controls = page.items[0].properties;
+  assert.equal(controls['control:action'], 'player:content:user:https://example.test/msx/player/' + channelId(channel));
+  assert.equal(controls['trigger:player'], controls['control:action']);
+  assert.equal(controls['control:type'], 'extended');
+  assert.equal(controls['progress:display'], false);
+  for (const button of ['content','restart','prev','rewind','play_pause','forward','next','speed','eject']) {
+    assert.equal(controls['button:' + button + ':display'], false, button);
+  }
   assert.deepEqual(findChannels([channel,second],'КИНО hd'),[channel]);
   assert.deepEqual(findChannels([second],'первый'),[second]);
   assert.deepEqual(findChannels([second],'   '),[]);

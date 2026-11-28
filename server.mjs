@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
 import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -232,17 +232,28 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
   }
   return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...backdrop(base),pages:[{items}]};
 }
-function channelPlayback(channel, base, hasPlaylist = false) {
+// MSX handles OK via control:action. Arrows and media keys can enter the native player scene.
+const liveControls = Object.fromEntries(
+  ['content', 'restart', 'prev', 'rewind', 'play_pause', 'forward', 'next', 'speed', 'eject']
+    .map(button => ['button:' + button + ':display', false])
+);
+
+function channelPlayback(channel, base) {
+  const playback = {action: 'video:' + channel.url, playerLabel: safeText(channel.name)};
+  if (!base) return playback;
+  const programmeCard = 'player:content:user:' + base + '/msx/player/' + channelId(channel);
   return {
-    action: 'video:' + channel.url,
-    playerLabel: safeText(channel.name),
-    ...(base ? {properties:{
+    ...playback,
+    properties: {
+      ...liveControls,
       'trigger:load': 'player:hide',
+      'trigger:player': programmeCard,
+      'control:type': 'extended',
+      'progress:display': false,
       'control:return': 'silent',
       'control:transparent': true,
-      'control:action': 'player:content:user:' + base + '/msx/player/' + channelId(channel) + (hasPlaylist ? '?list=1' : ''),
-      ...(hasPlaylist ? {'button:content:key':'blue'} : {})
-    }} : {})
+      'control:action': programmeCard
+    }
   };
 }
 
@@ -251,7 +262,7 @@ function channelPlaybackResponse(channel, base) {
   return actionResponse(action, player);
 }
 
-function livePanel(channel, programme, starred, playerUrl, hasPlaylist) {
+function livePanel(channel, programme, starred, playerUrl) {
   const name = safeText(channel.name);
   const airtime = programme
     ? '   ·   ' + clock.format(programme.start) + '–' + clock.format(programme.stop)
@@ -264,17 +275,14 @@ function livePanel(channel, programme, starred, playerUrl, hasPlaylist) {
       image: new URL('/msx/art/live-shade.png', playerUrl).href, imageFiller: 'cover', imageOverlay: 0
     }]},
     pages: [{items: [
-      {id: 'programme', type: 'space', layout: '0,4,7,2', offset: '0,0.33,0,0',
+      {id: 'programme', type: 'space', layout: '0,4,9,2', offset: '0,0.33,0,0',
         headline: '{str:#FFFFFF:' + (programme ? safeText(programme.title) : name) + '}',
         text: programme ? status + '{br}' + tone(name) : status + '{br}' + tone('Нет данных телепрограммы'),
         truncation: 'headline|text', centration: 'text'},
-      {id: 'favorite', type: 'default', layout: hasPlaylist ? '7,5,3,1' : '9,5,3,1',
+      {id: 'favorite', type: 'default', layout: '9,5,3,1',
         round: true, color: starred ? theme.accentSurface : 'rgba(50,64,78,0.9)', centration: 'text', alignment: 'center',
         headline: starred ? '★ В избранном' : '☆ В избранное', focus: true, key: 'yellow',
-        action: 'execute:user:' + playerUrl},
-      ...(hasPlaylist ? [{id: 'channels', type: 'default', layout: '10,5,2,1', round: true,
-        color: 'rgba(27,39,52,0.85)', centration: 'text', alignment: 'center',
-        headline: 'Каналы', key: 'blue', action: 'player:content'}] : [])
+        action: 'execute:user:' + playerUrl}
     ]}]
   };
 }
@@ -294,7 +302,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
         selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
-        ...channelPlayback(c, base, true),
+        ...channelPlayback(c, base),
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
           {type:'button',layout:'0,1,8,1',label:'Смотреть и запомнить',action:'execute:user:' + base + '/msx/remember/' + id}
@@ -511,7 +519,7 @@ export function createServer(env = process.env) {
         const {guide, state} = await loadExtras(profile, channels);
         const programme = currentProgram(guide, channel.tvgId);
         return send(200, livePanel(channel, programme, state.favorites.includes(id),
-          base.origin + '/msx/player/' + id, requestUrl.searchParams.get('list') === '1'));
+          base.origin + '/msx/player/' + id));
       }
       const searchChoice=/^\/msx\/search\/ui\/(pick|favorite)\/([a-f0-9]{32})$/.exec(path);
       if (searchChoice && req.method==='POST') {
