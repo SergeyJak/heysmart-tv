@@ -141,6 +141,28 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await (await fetch(base+searchPath+'&grant='+'0'.repeat(48))).json()).items.length,0);
   const unauthenticatedStart=await fetch(base+'/msx/search/start',{method:'POST'});
   assert.equal((await unauthenticatedStart.json()).response.status,400);
+  const uiPath='/msx/search/ui';
+  const ui=async()=> (await (await fetch(base+uiPath,{headers:{Cookie:cookie}})).json()).pages[0].items;
+  const invoke=async item=>{
+    const url=new URL(item.action.slice('execute:user:'.length));
+    return (await (await fetch(base+url.pathname+url.search,{method:'POST',headers:{Cookie:cookie}})).json()).response;
+  };
+  const anonymousUI=await (await fetch(base+uiPath)).json();
+  assert.equal(anonymousUI.pages[0].items[0].id,'setup');
+  assert.equal((await (await fetch(base+uiPath+'/key?op=clear',{method:'POST'})).json()).response.status,400);
+  assert.equal((await invoke((await ui()).find(i=>i.id==='language'))).data.action,'reload:content');
+  for(const letter of ['C','I','N']){
+    const key=(await ui()).find(i=>i.id.startsWith('key-')&&i.label===letter);
+    assert.equal((await invoke(key)).data.action,'reload:content');
+  }
+  const result=(await ui()).find(i=>i.id==='result-0');
+  assert.equal(result.headline.replace('★ ',''),'Cinema');
+  assert.equal((await invoke(result)).data.action,group.data.items[0].action);
+  const fav=result.options.items[0];
+  assert.equal((await invoke(fav)).data.action,'reload:content');
+  assert.equal((await invoke(fav)).data.action,'reload:content');
+  assert.equal((await invoke((await ui()).find(i=>i.id==='clear'))).data.action,'reload:content');
+  assert.equal((await ui()).find(i=>i.id==='recent-0').label,'cin');
   await stop(); base=await start();
   assert.equal((await (await fetch(base+pluginPath)).json()).items.length,0);
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
