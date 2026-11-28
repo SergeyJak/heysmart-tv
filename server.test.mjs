@@ -110,6 +110,12 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await post(favoritePath,false)).status,400);
   assert.equal((await post(favoritePath,true)).status,200);
   assert.equal((await post(rememberPath,true)).data.action,group.data.items[0].action);
+  const searchPath = '/msx/search?input=Cinema&offset=0&limit=36';
+  assert.equal((await (await fetch(base+searchPath)).json()).items.length,0);
+  const found = await (await fetch(base+searchPath,{headers:{Cookie:cookie}})).json();
+  assert.equal(found.items.length,1);
+  assert.equal(found.items[0].action,group.data.items[0].action);
+  assert.ok(content.items.find(x=>x.id==='search').action.includes('&credentials'));
   await stop(); base=await start();
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
   assert.ok((await get(cookie)).includes('/private/live.m3u8'));
