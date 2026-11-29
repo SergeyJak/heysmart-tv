@@ -6,15 +6,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels, nativeSearchPage, newSearchState, applySearchKey, withPlaybackDevice } from './server.mjs';
 
-test('native launcher uses two selectable service cards', () => {
+test('native launcher offers modern and compatible playback alongside Filmix', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
   assert.equal(tiles.find(x => x.id === 'tv').action, 'link:https://example.test/msx/web-tv?from=msx');
+  assert.equal(tiles.find(x=>x.id==='native-tv').action,'content:user:https://example.test/msx/tv.json');
   const fallback=home('https://example.test','menu:https://film.example.test/',true).pages[0].items;
+  assert.deepEqual(fallback.map(x=>x.id),['tv','filmix']);
   assert.equal(fallback.find(x=>x.id==='tv').action,'content:user:https://example.test/msx/tv.json');
   assert.equal(fallback.find(x=>x.id==='filmix').action,tiles.find(x=>x.id==='filmix').action);
   assert.equal(tiles.find(x => x.id === 'filmix').action, 'menu:https://film.example.test/');
   assert.equal(tiles.filter(x => x.focus).length, 1);
-  assert.deepEqual(tiles.map(x=>x.id),['tv','filmix']);
+  assert.deepEqual(tiles.map(x=>x.id),['tv','filmix','native-tv']);
   assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=8');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
@@ -241,10 +243,10 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(saved.find(x=>x.id==='favorites').data.items[0].action,group.data.items[0].action);
   assert.ok(!saved.some(x=>x.id==='recent'));
   const privateHome=await (await fetch(base+'/msx/home.json',{headers:{Cookie:cookie}})).json();
-  assert.deepEqual(privateHome.pages[0].items.map(x=>x.id),['tv','filmix']);
+  assert.deepEqual(privateHome.pages[0].items.map(x=>x.id),['tv','filmix','native-tv']);
   assert.ok(!JSON.stringify(privateHome).includes('/private/live.m3u8'));
   const publicHome=await (await fetch(base+'/msx/home.json')).json();
-  assert.deepEqual(publicHome.pages[0].items.map(x=>x.id),['tv','filmix']);
+  assert.deepEqual(publicHome.pages[0].items.map(x=>x.id),['tv','filmix','native-tv']);
   assert.equal((await post(favoritePath,true)).status,200);
   assert.equal(JSON.parse(await get(cookie)).items.find(x=>x.id==='favorites').data.items[0].id,'empty');
   assert.ok(!(await get()).includes('/private/live.m3u8'));

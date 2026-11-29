@@ -119,3 +119,6 @@ Run `node tools/audit-epg.mjs ~/.config/heysmart-tv/profiles.json` on the VPS be
 
 ### Gateway device identity
 Set `"playbackDevice": "sergey"` only on the Sergey entry in private profiles.json. The server adds `device=sergey` to matching same-origin gateway channel manifests after assigning channel IDs. Both web and native playback use the tagged URL. Other profiles, source playlist, authentication, preferences and EPG paths are unchanged. Use the gateway multi-output pilot for independent channels on a shared cabinet. Do not assign the same explicit identity to two TVs. Reopen playback after the configuration change.
+
+### Samsung playback comparison
+The launcher offers **Телевидение · Совместимый плеер**, opening the existing authenticated native MSX catalog and platform player (Samsung AVPlay on supported MSX installations). The main Television tile still opens the modern HTML5 interface. Compare the same channel and same profile in both players; exit playback before changing the player. No gateway configuration, EPG, authentication or stream transcoding changes. Physical-TV playback compatibility must be verified separately. The environment-wide native fallback still works and hides the redundant compatibility entry.

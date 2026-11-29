@@ -41,7 +41,9 @@ export function home(base, filmixAction, nativeFallback = false) {
       card('tv', '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
       card('filmix', '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' })
+        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' }),
+      ...(!nativeFallback ? [card('native-tv', '0,5,12,1', 'Телевидение · Совместимый плеер', '#192D39',
+        'content:user:' + base + '/msx/tv.json')] : [])
     ] }] };
 }
 
