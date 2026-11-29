@@ -113,3 +113,6 @@ In channel lists (including favorites and search results), the top segmented con
 
 ### Legacy fallback
 The default Television tile now opens `link:<PUBLIC_BASE_URL>/msx/web-tv?from=msx` directly. The native JSON catalog is deprecated, not removed. To temporarily restore the old launcher behavior, set `TV_NATIVE_FALLBACK=1` in the heysmart-tv service environment and restart that service, then reopen MSX. Remove the flag to return to the primary interface. Existing profiles, cookies, favorites, viewing history, EPG indexes and gateway are unchanged. No migration or configuration change is required for the normal upgrade. The old catalog's profile-switch action is available in fallback mode.
+
+### EPG coverage audit
+Run `node tools/audit-epg.mjs ~/.config/heysmart-tv/profiles.json` on the VPS before and after refreshing the guide indexes. Read-only; reports per-profile and category current EPG coverage, description coverage among current programmes and up to 30 missing-channel examples per reason. No access codes, playlist URLs or tokens are printed. Run using the service user's file permissions. No restart is required.
