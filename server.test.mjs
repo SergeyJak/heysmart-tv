@@ -297,6 +297,7 @@ test('single column, focused guide, progress and name search', () => {
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
   assert.equal(page.template.area,'0,0,6,6');
   assert.equal(page.template.enumerate,true);
+  assert.equal(page.ready.action, 'trigger:foreground:shot:[player:stop|main|content:user:https://example.test/msx/tv.json]');
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
