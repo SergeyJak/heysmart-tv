@@ -34,7 +34,11 @@ try {
   await page.goto(base+'/msx/web-tv');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.locator('#guide .genre-art').waitFor({state:'visible'});
-  await page.waitForFunction(()=>document.querySelector('#guide .genre-art').naturalWidth>0);
+  for(let attempt=0;attempt<50;attempt++){
+    if(await page.locator('#guide .genre-art').evaluate(el=>el.naturalWidth>0))break;
+    await page.waitForTimeout(100);
+  }
+  assert.ok(await page.locator('#guide .genre-art').evaluate(el=>el.naturalWidth>0),'category artwork must load');
   assert.equal(await page.locator('.channel.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(22, 69, 63)');
   const assertLayout=async(expected)=>{
     const layout=await page.evaluate(()=>{
@@ -101,7 +105,7 @@ try {
   assert.equal(await page.locator('#info-programme').textContent(),channels[stopped-1].programme.title);
   assert.match(await page.locator('#info-description').innerText(),new RegExp('Detailed guide for channel '+stopped));
   await page.keyboard.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#info-favorite').getAttribute('aria-pressed')==='true');
+  await page.locator('#info-favorite[aria-pressed="true"]:not([disabled])').waitFor({state:'visible'});
   assert.equal(await page.locator('#video').getAttribute('src'),source);
   await page.keyboard.press('Escape');
   await page.locator('#player-info').waitFor({state:'hidden'});
@@ -121,7 +125,7 @@ try {
   await page.keyboard.press('ArrowDown');
   await page.locator('#player-info').waitFor({state:'visible'});
   await page.keyboard.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#info-favorite').getAttribute('aria-pressed')==='false');
+  await page.locator('#info-favorite[aria-pressed="false"]:not([disabled])').waitFor({state:'visible'});
   await page.keyboard.press('ArrowUp');
   await page.locator('#player-info').waitFor({state:'hidden'});
   await page.keyboard.press('Enter');
