@@ -24,9 +24,9 @@ try {
   await page.route('**/msx/web-tv/play/*',r=>{played=r.request().url().split('/').pop();return r.fulfill({json:{url:base+'/sample.m3u8'}});});
   await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
   await page.goto(base+'/msx/web-tv');
-  await page.locator('#heading').getByText('Категории').waitFor();
+  await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.keyboard.press('Enter');
-  await page.getByRole('heading',{name:'Cinema',exact:true}).waitFor();
+  await page.locator('#heading').filter({hasText:'Cinema'}).waitFor();
   const current=async()=>Number((await page.locator('#counter').innerText()).split(' / ')[0]);
   assert.equal(await current(),1);
   assert.equal(await page.locator('.channel').count(),12);
