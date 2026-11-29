@@ -101,6 +101,7 @@ try {
   const source=await page.locator('#video').getAttribute('src');
   await page.keyboard.press('ArrowDown');
   await page.locator('#player-info').waitFor({state:'visible'});
+  assert.equal(await page.locator('#info-close').count(),0);
   const infoBounds=await page.locator('#player-info').boundingBox();
   const viewport=page.viewportSize();
   assert.equal(infoBounds.x,0);

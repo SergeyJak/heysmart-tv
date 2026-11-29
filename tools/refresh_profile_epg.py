@@ -50,11 +50,14 @@ def refresh(playlist, destination, origin):
                 if total > 128 * 1024 * 1024:
                     raise ValueError("XMLTV exceeds limit")
                 output.write(chunk)
-        guide = build(Path(filename), int(time.time()*1000))
+        now = int(time.time()*1000)
+        guide = build(Path(filename), now)
         if not guide:
             raise ValueError("No current programmes; previous index retained")
         atomic_json(destination, guide)
         print("Indexed channels:", len(guide))
+        current = [p for items in guide.values() for p in items if p["start"] <= now < p["stop"]]
+        print("Current programmes with descriptions:", sum(bool(p.get("description")) for p in current), "/", len(current))
     finally:
         if os.path.exists(filename):
             os.unlink(filename)

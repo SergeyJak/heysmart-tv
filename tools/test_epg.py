@@ -50,6 +50,15 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(guide["c"][0]["description"], "Detailed description")
         self.assertEqual(guide["c"][0]["icon"], "https://images.example/c.png")
 
+    def test_nonempty_russian_description_preferred(self):
+        source = self.root / "multi.xml"
+        source.write_text('<tv><programme channel="c" start="202611281100" stop="202611281200">'
+                          '<title>Film</title><desc lang="ru"> </desc>'
+                          '<desc lang="en">Long English description.</desc>'
+                          '<desc lang="ru">Русское описание</desc></programme></tv>', encoding="utf-8")
+        guide = epg_index.build(source, epg_index.timestamp("202611281130"))
+        self.assertEqual(guide["c"][0]["description"], "Русское описание")
+
     def test_batch_continues_after_bad_feeds_and_only_configures_successes(self):
         profiles = []
         for name in ("bad", "truncated", "working"):

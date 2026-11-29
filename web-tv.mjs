@@ -141,7 +141,7 @@ function client(createScroll) {
     $('info-channel').textContent=playing.name;
     $('info-time').textContent=p?'В ЭФИРЕ · '+p.time:'ПРЯМОЙ ЭФИР';
     $('info-programme').textContent=p?p.title:'Телепрограмма недоступна';
-    $('info-description').textContent=p&&p.description?p.description:'Описание передачи недоступно';
+    $('info-description').textContent=p&&p.description?p.description:'Описание отсутствует в телепрограмме';
     $('info-favorite').textContent=playing.favorite?'★ Убрать из избранного':'☆ Добавить в избранное';
     $('info-favorite').setAttribute('aria-pressed',String(Boolean(playing.favorite)));
     $('info-favorite').disabled=favoritePending;
@@ -202,7 +202,6 @@ function client(createScroll) {
   }
   $('back').addEventListener('click',back);
   $('info-favorite').addEventListener('click',changeFavorite);
-  $('info-close').addEventListener('click',closeInfo);
   $('exit-msx').hidden=!launchedFromMsx;
   $('exit-msx').addEventListener('click',returnToMsx);
   $('reload').addEventListener('click',load);
@@ -233,7 +232,7 @@ function client(createScroll) {
 export function webTvClientScript() {
   return '('+client.toString()+')('+createScroll.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=086"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="exit-msx" hidden>В MSX</button><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><button id="info-close">Закрыть</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=085"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=087"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="exit-msx" hidden>В MSX</button><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=087"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -290,7 +289,6 @@ video{width:100%;height:100%;object-fit:fill}
 #info-favorite{background:rgba(22,69,63,.45);border-color:${theme.accent};color:#F1F5FA;margin-right:1em}
 #info-favorite:disabled{opacity:.55}
 .info-hint{margin-top:.8em;font-size:.68em;color:#F1F5FA}
-#info-close{background:rgba(9,13,21,.25);text-shadow:0 1px 3px #000}
 #info-favorite{text-shadow:0 1px 3px #000}
 #status{position:fixed;bottom:1vh;left:4vw;color:#FFD38A;pointer-events:none;z-index:5}
 `;

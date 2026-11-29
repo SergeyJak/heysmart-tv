@@ -493,3 +493,13 @@ test('guide descriptions, safe XMLTV logos and stable channel numbering', () => 
   assert.equal(row().image,c.logo);
   assert.equal(parseM3u('#EXTINF:-1 tvg-chno="42",Cinema\nhttps://example.test/live')[0].number,42);
 });
+
+test('current programme prefers description only from identical programme records',()=>{
+  const first={title:'Film',start:1000,stop:10000};
+  const other={...first,title:'Different film',description:'Wrong description'};
+  const differentTime={...first,start:2000,description:'Different broadcast'};
+  const richer={...first,description:'Actual film description'};
+  assert.equal(currentProgram({c:[first,other,differentTime]},'c',3000),first);
+  assert.equal(currentProgram({c:[first,other,richer]},'c',3000),richer);
+  assert.equal(currentProgram({c:[{...first,description:'Original'},richer]},'c',3000).description,'Original');
+});
