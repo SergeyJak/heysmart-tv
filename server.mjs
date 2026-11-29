@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.10';
+const VERSION = '0.9.0';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -34,11 +34,11 @@ function artwork(name) {
 const card = (id, layout, title, color, action, extra = {}) =>
   ({ id, type: 'default', layout, title, round: true, color, action, ...extra });
 
-export function home(base, filmixAction) {
+export function home(base, filmixAction, nativeFallback = false) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
     ...browseScreen(base), cache: false,
     pages: [{ items: [
-      card('tv', '0,1,6,4', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
+      card('tv', '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
       card('filmix', '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
         { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' })
@@ -393,7 +393,6 @@ export function catalog(channels, profile, base, logout = false, extras) {
     }
   }
   if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:tone('По названию канала'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
-  if (extras && base) items.unshift({id:'web-tv-lab',headline:'Новый интерфейс ТВ',text:tone('Плавная прокрутка · тестовый режим'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'link:' + base + '/msx/web-tv?from=msx'});
   if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', layout:'0,0,4,1', centration:'text', color: theme.utility, action: 'execute:user:' + base + '/msx/logout' });
   return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channelCount(channels.length), ...browseScreen(base),
     template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },
@@ -774,7 +773,7 @@ export function createServer(env = process.env) {
       switch (path) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
-        case '/msx/home.json': return send(200,home(base.origin,filmix));
+        case '/msx/home.json': return send(200,home(base.origin,filmix,env.TV_NATIVE_FALLBACK === '1'));
         case '/msx/search/ui': {
           const profile=await getSession(req);
           if (!profile) return send(200,accessPage(base.origin,Boolean(env.TV_PROFILES_FILE)));
