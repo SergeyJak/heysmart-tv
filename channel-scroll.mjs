@@ -5,7 +5,8 @@ function accelerateScroll(appOrigin) {
   var expected = null;
   var serial = 0;
   var repeatWindow = 480;
-  var repeatSteps = 4;
+  var repeatSteps = 3;
+  var maxJump = 8; // Twice the previous four-row acceleration cap.
 
   function send(action, data) {
     parent.postMessage({type: 'interactionPlugin', sender: 'plugin', target: 'app', action: action, data: data}, appOrigin);
@@ -23,7 +24,7 @@ function accelerateScroll(appOrigin) {
     var steps = direction && previous && direction === previous.direction ? previous.steps + 1 : direction ? 1 : 0;
     if (expected && expected.list === focus.list && expected.target === focus.index) {
       direction = expected.direction;
-      steps = repeatSteps;
+      steps = expected.steps;
       expected = null;
       previous = {list: focus.list, index: focus.index, time: now, direction: direction, steps: steps};
       return;
@@ -31,9 +32,11 @@ function accelerateScroll(appOrigin) {
     expected = null;
     previous = {list: focus.list, index: focus.index, time: now, direction: direction, steps: steps};
     if (steps < repeatSteps) return;
-    var target = Math.max(0, Math.min(focus.count - 1, focus.index + direction * 4));
+    // Ramp up with successive native focus events rather than starting at full speed.
+    var jump = Math.min(maxJump, 2 * (steps - repeatSteps + 1));
+    var target = Math.max(0, Math.min(focus.count - 1, focus.index + direction * jump));
     if (target === focus.index) return;
-    pending = {serial: ++serial, list: focus.list, index: focus.index, direction: direction, target: target, time: now};
+    pending = {serial: ++serial, list: focus.list, index: focus.index, direction: direction, steps: steps, target: target, time: now};
     send('interaction:commit:info:content', {scroll: pending.serial});
   }
 
