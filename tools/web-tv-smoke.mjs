@@ -101,6 +101,14 @@ try {
   const source=await page.locator('#video').getAttribute('src');
   await page.keyboard.press('ArrowDown');
   await page.locator('#player-info').waitFor({state:'visible'});
+  const infoBounds=await page.locator('#player-info').boundingBox();
+  const viewport=page.viewportSize();
+  assert.equal(infoBounds.x,0);
+  assert.equal(infoBounds.width,viewport.width);
+  assert.equal(Math.round(infoBounds.y+infoBounds.height),viewport.height);
+  assert.equal(await page.locator('#player-info').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(9, 13, 21, 0.2)');
+  assert.equal(await page.locator('#player-info').evaluate(el=>getComputedStyle(el).opacity),'1');
+
   assert.equal(await page.locator('#info-channel').textContent(),channels[stopped-1].name);
   assert.equal(await page.locator('#info-programme').textContent(),channels[stopped-1].programme.title);
   assert.match(await page.locator('#info-description').innerText(),new RegExp('Detailed guide for channel '+stopped));
