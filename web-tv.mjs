@@ -18,7 +18,20 @@ export function searchWebChannels(groups, query) {
   });
   return matches;
 }
-function client(createScroll, searchWebChannels) {
+export function keyboardColumn(rows, row, col, nextRow) {
+  var max=0;
+  for(var i=0;i<rows.length-1;i++)max=Math.max(max,rows[i].length);
+  function center(r,c){
+    var length=rows[r].length, columns=r===rows.length-1?length:max;
+    return .5+(c+.5-length/2)/columns;
+  }
+  var x=center(row,col), best=0;
+  for(var j=1;j<rows[nextRow].length;j++){
+    if(Math.abs(center(nextRow,j)-x)<Math.abs(center(nextRow,best)-x))best=j;
+  }
+  return best;
+}
+function client(createScroll, searchWebChannels, keyboardColumn) {
   'use strict';
   var $ = function(id) { return document.getElementById(id); };
   var list = $('list'), layer = $('rows'), guide = $('guide'), video = $('video');
@@ -139,11 +152,11 @@ function client(createScroll, searchWebChannels) {
       $('code').value='';load();
     }).catch(function(e){status(e.message);});
   });
-  function headerButtons(){return ['search-open','exit-msx'].map($).filter(function(el){return !el.hidden;});}
+  function headerButtons(){return ['search-open'].map($).filter(function(el){return !el.hidden;});}
   function leaveHeader(){headerIndex=-1;$('browser').classList.remove('header-focused');if(document.activeElement&&headerButtons().indexOf(document.activeElement)!==-1)document.activeElement.blur();}
   function focusHeader(index){stopHold();var buttons=headerButtons();headerIndex=Math.max(0,Math.min(buttons.length-1,index));$('browser').classList.add('header-focused');buttons[headerIndex].focus();}
   function searchLayout(){
-    var rows={ru:['АБВГДЕЁЖЗ','ИЙКЛМНОПР','СТУФХЦЧШЩ','ЪЫЬЭЮЯ'],en:['ABCDEFGHI','JKLMNOPQR','STUVWXYZ'],num:['123456789','0-+._']};
+    var rows={ru:['ЙЦУКЕНГШЩЗХЪ','ФЫВАПРОЛДЖЭ','ЯЧСМИТЬБЮЁ'],en:['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'],num:['12345','67890','-+._']};
     keyboardRows=rows[language].map(function(row){return row.split('').map(function(k){return {label:k,value:k};});});
     keyboardRows.push([{label:language==='ru'?'EN':language==='en'?'123':'RU',value:'language'},{label:'Пробел',value:'space'},{label:'⌫',value:'delete'},{label:'Сброс',value:'clear'},{label:'Найти',value:'results'}]);
   }
@@ -173,11 +186,11 @@ function client(createScroll, searchWebChannels) {
     paintSearchFocus();
   }
   function buildKeyboard(){
-    searchLayout();var keyboard=$('search-keys');keyboard.textContent='';
+    searchLayout();var keyboard=$('search-keys');keyboard.textContent='';keyboard.className='keyboard-'+language;
     keyboardRows.forEach(function(row,r){
       var line=document.createElement('div');line.className='keyboard-row'+(r===keyboardRows.length-1?' keyboard-actions':'');
       row.forEach(function(k,c){
-        var button=document.createElement('button');button.type='button';button.textContent=k.label;button.dataset.row=r;button.dataset.col=c;
+        var button=document.createElement('button');button.type='button';button.textContent=k.label;button.dataset.row=r;button.dataset.col=c;button.setAttribute('data-key',k.value);
         button.addEventListener('click',function(){keyRow=r;keyCol=c;resultFocus=-1;applyKey(k.value);});
         line.appendChild(button);
       });keyboard.appendChild(line);
@@ -211,7 +224,7 @@ function client(createScroll, searchWebChannels) {
       if(left)resultFocus=-1;else if(up)resultFocus=Math.max(0,resultFocus-1);else if(down)resultFocus=Math.min(count-1,resultFocus+1);
     }else if(right){if(keyCol<keyboardRows[keyRow].length-1)keyCol++;else if(count)resultFocus=0;}
     else if(left)keyCol=Math.max(0,keyCol-1);
-    else if(up||down){keyRow=Math.max(0,Math.min(keyboardRows.length-1,keyRow+(up?-1:1)));keyCol=Math.min(keyCol,keyboardRows[keyRow].length-1);}
+    else if(up||down){var nextRow=Math.max(0,Math.min(keyboardRows.length-1,keyRow+(up?-1:1)));keyCol=keyboardColumn(keyboardRows,keyRow,keyCol,nextRow);keyRow=nextRow;}
     paintSearchFocus();
   }
   function updateFavorite(id,value) {
@@ -298,8 +311,6 @@ function client(createScroll, searchWebChannels) {
   }
   $('back').addEventListener('click',back);
   $('info-favorite').addEventListener('click',changeFavorite);
-  $('exit-msx').hidden=!launchedFromMsx;
-  $('exit-msx').addEventListener('click',returnToMsx);
   $('search-open').addEventListener('click',openSearch);
   video.addEventListener('error',function(){if(mode==='player'){showPlayerBar();status('Этот браузер не смог воспроизвести поток. Используйте нативный MSX.');}});
   document.addEventListener('keydown',function(e){
@@ -341,16 +352,19 @@ function client(createScroll, searchWebChannels) {
 }
 
 export function webTvClientScript() {
-  return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+');';
+  return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=088"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="search-open">Поиск</button><button id="exit-msx" hidden>В MSX</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=088"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=089"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="search-open" type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=089"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
 header{height:9vh;padding:0 4vw;display:flex;align-items:center;border-bottom:1px solid ${theme.track};background:rgba(9,13,21,.5)}
 header strong{font-size:1.25em;letter-spacing:-.025em}
-header span{color:${theme.muted};flex:1;margin-left:2vw;font-size:.68em;letter-spacing:.12em}
+header .brand-caption{color:${theme.muted};flex:1;margin-left:2vw;font-size:.68em;letter-spacing:.12em}
 header button{margin-left:1vw}
+#search-open{display:inline-flex;align-items:center;justify-content:center;min-height:5.8vh;padding:.5em 1.1em;border-radius:28px;background:rgba(22,69,63,.55);border:1px solid ${theme.track};color:#F1F5FA;font-weight:600;white-space:nowrap}
+#search-open svg{width:1.2em;height:1.2em;margin-right:.55em;color:${theme.accent};flex-shrink:0}
+#search-open:focus{background:${theme.accentSurface};border-color:${theme.accent};outline:2px solid ${theme.accent}}
 button,input{font:inherit;font-size:.8em;padding:.55em .9em;border:1px solid ${theme.track};border-radius:10px;background:${theme.utility};color:white}
 button:focus,input:focus{outline:2px solid ${theme.accent}}
 #login{display:flex;height:80vh;align-items:center;justify-content:center}
@@ -408,9 +422,15 @@ header button:focus,.key-active{outline:2px solid ${theme.accent};background:${t
 .search-columns{position:relative;height:62vh;margin-top:2vh}
 #search-keys{position:absolute;left:0;top:0;width:56%;height:100%}
 #search-preview{position:absolute;right:0;top:0;width:42%;height:100%;padding:1vw;background:${theme.panel};border:1px solid ${theme.track};border-radius:12px;overflow:hidden}
-.keyboard-row{white-space:nowrap;margin-bottom:1vh}
-.keyboard-row button{display:inline-block;width:10.5%;height:8vh;margin-right:.6%;padding:0;font-size:1em}
-.keyboard-actions button{width:19%;font-size:.76em}
+.keyboard-row{white-space:nowrap;margin-bottom:1.2vh;text-align:center;font-size:0}
+.keyboard-row button{display:inline-block;height:9vh;margin:0 .35%;padding:0;font-size:1.65vw;vertical-align:middle;border-radius:9px;background:${theme.surface};border:1px solid ${theme.track}}
+.keyboard-ru .keyboard-row button{width:7.63%}
+.keyboard-en .keyboard-row button{width:9.3%}
+.keyboard-num .keyboard-row button{width:19.3%}
+#search-keys .keyboard-actions{margin-top:2vh;padding-top:1.5vh;border-top:1px solid ${theme.track}}
+#search-keys .keyboard-actions button{width:19.3%;height:8vh;font-size:1.2vw;background:${theme.utility}}
+#search-keys .keyboard-row button.key-active{background:${theme.accentSurface};border-color:${theme.accent};outline:2px solid ${theme.accent};color:#fff}
+#search-keys .keyboard-actions button:last-child{color:${theme.accent}}
 #search-preview button{display:block;width:100%;height:8vh;margin-bottom:1vh;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #search-preview p{font-size:.85em;color:${theme.muted}}
 #status{position:fixed;bottom:1vh;left:4vw;color:#FFD38A;pointer-events:none;z-index:5}
