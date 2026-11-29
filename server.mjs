@@ -120,6 +120,15 @@ function distinguishStreams(channels) {
   }
   return channels;
 }
+// Apply after stream IDs are assigned so existing favorites/history survive.
+export function withPlaybackDevice(channel, device) {
+  if (typeof device !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(device)) return channel;
+  const url = new URL(channel.url);
+  if (!/^\/[A-Za-z0-9_-]{12,128}\/channel\/[a-f0-9]{20}\/index\.m3u8$/.test(url.pathname)
+      || url.searchParams.has('session')) return channel;
+  url.searchParams.set('device', device);
+  return {...channel, url:url.href};
+}
 const emptyState = () => ({favorites: [], recent: []});
 function safeState(raw) {
   const clean = (a, max) => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x)))].slice(0,max) : [];
@@ -497,7 +506,7 @@ export function createServer(env = process.env) {
     const channels = distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
     const next = new Map();
     for (const c of channels) { const n=(next.get(c.group)||0)+1; next.set(c.group,n); c.number ??= n; }
-    return channels;
+    return channels.map(c => withPlaybackDevice(c, profile.playbackDevice));
   };
   const loadExtras = async (profile, channels) => {
     let guide = {};

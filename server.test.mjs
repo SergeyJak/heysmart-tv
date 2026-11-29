@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels, nativeSearchPage, newSearchState, applySearchKey } from './server.mjs';
+import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentProgram, channelId, guidePreview, findChannels, nativeSearchPage, newSearchState, applySearchKey, withPlaybackDevice } from './server.mjs';
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
@@ -521,4 +521,53 @@ test('legacy fallback is explicit and leaves the web client available',async t=>
   assert.equal(home.pages[0].items.find(x=>x.id==='tv').action,'content:user:http://localhost:8080/msx/tv.json');
   assert.equal(home.pages[0].items.find(x=>x.id==='filmix').action,'menu:https://film.example.test/');
   assert.equal((await fetch(base+'/msx/web-tv')).status,200);
+});
+
+test('playback device is scoped to gateway manifests without altering channel IDs', () => {
+  const url = 'https://example.test/'+'a'.repeat(32)+'/channel/'+'b'.repeat(20)+'/index.m3u8?device=old&quality=hd';
+  const channel = {url, streamId:'existing-id', aliases:['existing-id']};
+  const result = withPlaybackDevice(channel, 'sergey');
+  assert.equal(new URL(result.url).searchParams.get('device'), 'sergey');
+  assert.equal(new URL(result.url).searchParams.get('quality'), 'hd');
+  assert.equal(result.streamId, channel.streamId);
+  assert.deepEqual(result.aliases, channel.aliases);
+  assert.equal(channel.url, url);
+  for (const device of [undefined,'bad&value','x'.repeat(65)]) assert.equal(withPlaybackDevice(channel,device), channel);
+  const other = {url:'https://example.test/other.m3u8'};
+  assert.equal(withPlaybackDevice(other,'sergey'),other);
+  const session = {url:url+'&session=abc'};
+  assert.equal(withPlaybackDevice(session,'sergey'),session);
+});
+
+test('Sergey profile uses tagged playback while parents retain the shared playlist and channel identity', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'heysmart-device-'));
+  const playlist = join(dir,'shared.m3u'), profiles = join(dir,'profiles.json');
+  const url = 'https://example.test/'+'a'.repeat(32)+'/channel/'+'b'.repeat(20)+'/index.m3u8';
+  await writeFile(playlist,'#EXTM3U\n#EXTINF:-1 group-title="Кино",Cinema\n'+url+'\n');
+  const config = [{name:'Sergey',code:'123456789012',playlist},{name:'Родители',code:'123456789013',playlist}];
+  await writeFile(profiles,JSON.stringify(config));
+  const server = createServer({PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const login=async code=>(await fetch(base+'/msx/access',{method:'POST',body:JSON.stringify({code})})).headers.get('set-cookie').split(';')[0];
+  const mine=await login(config[0].code), parents=await login(config[1].code);
+  const channel=async cookie=>{
+    const response=await fetch(base+'/msx/web-tv/catalog',{headers:{Cookie:cookie}});
+    assert.equal(response.status,200);
+    return (await response.json()).groups.find(g=>g.name==='Кино').channels[0];
+  };
+  const before=await channel(mine);
+  const play=async (cookie,id)=>{
+    const response=await fetch(base+'/msx/web-tv/play/'+id,{method:'POST',headers:{Cookie:cookie}});
+    assert.equal(response.status,200);
+    return (await response.json()).url;
+  };
+  assert.equal(await play(mine,before.id),url);
+  config[0].playbackDevice='sergey';
+  await writeFile(profiles,JSON.stringify(config));
+  assert.equal((await channel(mine)).id,before.id);
+  assert.equal((await channel(parents)).id,before.id);
+  assert.equal(await play(mine,before.id),url+'?device=sergey');
+  assert.equal(await play(parents,before.id),url);
 });
