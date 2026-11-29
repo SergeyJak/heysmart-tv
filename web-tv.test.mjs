@@ -59,7 +59,9 @@ test('standalone catalog and playback require session and never publish other pr
   const shell=await request('/msx/web-tv');
   assert.equal(shell.status,200);
   assert.match(shell.headers.get('content-security-policy'),/frame-ancestors 'none'/);
-  assert.match(await shell.text(),/MIDNIGHT · LIVE TV/);
+  const html=await shell.text();
+  assert.match(html,/MIDNIGHT · LIVE TV/);
+  assert.match(html,/<title>HeySmart TV<\/title>/);
   assert.equal((await request('/msx/web-tv/client.js')).status,200);
   assert.equal((await request('/msx/web-tv/catalog')).status,401);
   const login=async code=>({Cookie:(await request('/msx/access',{method:'POST',body:JSON.stringify({code})})).headers.get('set-cookie').split(';')[0]});
@@ -99,9 +101,9 @@ test('standalone catalog and playback require session and never publish other pr
   assert.equal(native.items.find(item=>item.id==='favorites').data.items[0].headline.includes('Beta'),true);
   assert.deepEqual(await(await request(favorite,{method:'POST',headers})).json(),{favorite:false});
   assert.deepEqual((await catalog()).groups[0].channels,[]);
-  assert.equal(native.items.find(item=>item.id==='web-tv-lab').action,'link:https://example.test/msx/web-tv?from=msx');
+  assert.ok(!native.items.some(item=>item.id==='web-tv-lab'));
   assert.ok(native.items.some(item=>item.id.startsWith('group-')));
-  assert.doesNotMatch(JSON.stringify(native.items.filter(item=>item.id!=='web-tv-lab')),/web-tv/);
+  assert.doesNotMatch(JSON.stringify(native.items),/web-tv/);
 });
 
 test('legacy TV geometry uses explicit dimensions without modern inset or grid sizing',async()=>{

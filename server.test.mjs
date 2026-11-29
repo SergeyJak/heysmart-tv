@@ -8,7 +8,10 @@ import { home, parseM3u, channelPage, createServer, parseFilmixAction, currentPr
 
 test('native launcher uses two selectable service cards', () => {
   const tiles = home('https://example.test', 'menu:https://film.example.test/').pages[0].items;
-  assert.equal(tiles.find(x => x.id === 'tv').action, 'content:user:https://example.test/msx/tv.json');
+  assert.equal(tiles.find(x => x.id === 'tv').action, 'link:https://example.test/msx/web-tv?from=msx');
+  const fallback=home('https://example.test','menu:https://film.example.test/',true).pages[0].items;
+  assert.equal(fallback.find(x=>x.id==='tv').action,'content:user:https://example.test/msx/tv.json');
+  assert.equal(fallback.find(x=>x.id==='filmix').action,tiles.find(x=>x.id==='filmix').action);
   assert.equal(tiles.find(x => x.id === 'filmix').action, 'menu:https://film.example.test/');
   assert.equal(tiles.filter(x => x.focus).length, 1);
   assert.deepEqual(tiles.map(x=>x.id),['tv','filmix']);
@@ -41,6 +44,7 @@ test('HTTP routes and safe unconfigured default', async t => {
   }
   const launcher = await (await fetch(base + '/msx/home.json')).json();
   assert.equal(launcher.headline, 'HeySmart TV');
+  assert.equal(launcher.pages[0].items.find(x=>x.id==='tv').action,'link:http://localhost:8080/msx/web-tv?from=msx');
   assert.equal(launcher.transparent, 0);
   assert.equal(launcher.ready.action, 'quiet');
   const tv = await fetch(base + '/msx/tv.json');
@@ -502,4 +506,15 @@ test('current programme prefers description only from identical programme record
   assert.equal(currentProgram({c:[first,other,differentTime]},'c',3000),first);
   assert.equal(currentProgram({c:[first,other,richer]},'c',3000),richer);
   assert.equal(currentProgram({c:[{...first,description:'Original'},richer]},'c',3000).description,'Original');
+});
+
+test('legacy fallback is explicit and leaves the web client available',async t=>{
+  const server=createServer({PUBLIC_BASE_URL:'http://localhost:8080',TV_NATIVE_FALLBACK:'1',FILMIX_ACTION:'menu:https://film.example.test/'});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const home=await(await fetch(base+'/msx/home.json')).json();
+  assert.equal(home.pages[0].items.find(x=>x.id==='tv').action,'content:user:http://localhost:8080/msx/tv.json');
+  assert.equal(home.pages[0].items.find(x=>x.id==='filmix').action,'menu:https://film.example.test/');
+  assert.equal((await fetch(base+'/msx/web-tv')).status,200);
 });
