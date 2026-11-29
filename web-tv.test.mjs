@@ -130,3 +130,21 @@ test('web search matches partial names, multiple words, Russian ё and removes f
   assert.deepEqual(searchWebChannels(groups,' '),[]);
   assert.deepEqual(searchWebChannels(groups,'nonexistent'),[]);
 });
+
+test('keyboard vertical navigation follows the nearest visual column in centered rows',async()=>{
+  const {keyboardColumn,webTvHtml}=await import('./web-tv.mjs');
+  const rows=['ЙЦУКЕНГШЩЗХЪ','ФЫВАПРОЛДЖЭ','ЯЧСМИТЬБЮЁ','12345'].map(r=>Array.from(r));
+  assert.equal(keyboardColumn(rows,0,0,1),0);
+  assert.equal(keyboardColumn(rows,0,11,1),10);
+  assert.equal(keyboardColumn(rows,2,9,3),4);
+  assert.equal(keyboardColumn(rows,3,0,2),1);
+  for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++){
+    assert.equal(keyboardColumn(rows,r,c,r),c);
+    for(let target=0;target<rows.length;target++){
+      const col=keyboardColumn(rows,r,c,target);
+      assert.ok(col>=0&&col<rows[target].length);
+    }
+  }
+  assert.doesNotMatch(webTvHtml,/id="exit-msx"/);
+  assert.match(webTvHtml,/id="search-open"[^>]*aria-label="Поиск каналов"><svg/);
+});
