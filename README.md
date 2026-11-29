@@ -89,3 +89,11 @@ Environment=TV_ADMIN_PASSWORD_FILE=%d/tv-admin-password
 ```
 
 Restart the service with `sudo systemctl restart heysmart-tv.service`. The existing HTTPS route for `/msx/*` serves the admin page. Preserve the browser's `Authorization` and `Origin` headers in the proxy. The admin page is disabled when `TV_ADMIN_PASSWORD_FILE` is unset.
+
+
+## TV Lab (0.8.0, experimental standalone browser)
+Open `https://tv.heysmart.lv/msx/web-tv` in a TV web browser or desktop browser. This is **not an MSX interaction plugin** and is not enabled on the existing MSX home or category screens. Existing MSX viewing remains unchanged. Enter the existing family profile code if the browser has no session cookie. No new VPS service or configuration is required if the /msx/* route already reaches the launcher.
+
+Up/down moves one row per tap; hold starts after 240 ms and ramps from 6 to 16 rows per second using elapsed time, not OS key repeat. Release, blur and a lost-key watchdog stop movement. Eight visible rows use twelve recycled DOM nodes; fractional transforms avoid page jumps. Programme descriptions update after hold ends. OK selects a channel; OK or Back in the player returns to its category. Actual playback depends on the browser's native HLS support and remote key delivery. Unsupported devices should continue using the original MSX app. This first implementation does not claim device playback compatibility, does not modify gateway or Filmix, and does not replace MSX.
+
+Tests: `node --test`, `python3 -B -m unittest discover -s tools`, and Chromium UI smoke test in CI (synthetic data, not real HLS playback). Physical TV smoke test remains required.
