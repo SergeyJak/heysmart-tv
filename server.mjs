@@ -239,11 +239,11 @@ export function recentlyWatchedFirst(channels, recent = []) {
 }
 const categoryId = group => hashId([group]);
 
-function channelPlayback(channel, base, fromList = false) {
+function channelPlayback(channel, base) {
   const playback = {action: 'video:' + channel.url, playerLabel: safeText(channel.name)};
   if (!base) return playback;
   const playerUrl = base + '/msx/player/' + channelId(channel);
-  const channelsAction = fromList ? 'player:content' : 'player:content:user:' + playerUrl + '?view=channels';
+  const channelsAction = 'player:content:user:' + playerUrl + '?view=channels';
   const programmeCard = 'player:content:user:' + playerUrl;
   // MSX can emit background before the Back action opens the list.
   const cancelBackgroundStop = 'delay:iptv-background:cancel';
@@ -268,7 +268,7 @@ function channelPlayback(channel, base, fromList = false) {
 
 function channelPlaybackResponse(channel, base) {
   // Executed video responses have no related native content, even if launched from a list.
-  const { action, ...player } = channelPlayback(channel, base, false);
+  const { action, ...player } = channelPlayback(channel, base);
   return actionResponse(action, player);
 }
 
@@ -325,11 +325,11 @@ export function channelPage(channels, headline = 'Телевидение', base,
         selection,
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
-        ...channelPlayback(c, base, true),
+        ...channelPlayback(c, base),
         ...(extras && base ? {action:'execute:user:' + base + '/msx/remember/' + id + '?from=list'} : {}),
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
-          {type:'button',layout:'0,1,8,1',label:'Смотреть напрямую',...channelPlayback(c,base,true)}
+          {type:'button',layout:'0,1,8,1',label:'Смотреть напрямую',...channelPlayback(c,base)}
         ] } } : {})
       };
     }) : [{id:'empty',headline:'Пока здесь пусто',text:headline==='Избранное'?'Выберите канал и откройте его меню.':headline==='Последние'?'Выберите «Смотреть и запомнить» в меню канала.':'Каналы появятся после обновления списка.',type:'space'}] };
