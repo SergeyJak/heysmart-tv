@@ -59,6 +59,7 @@ test('HTTP routes and safe unconfigured default', async t => {
   assert.equal(searchBackground.headers.get('content-type'),'image/png');
   assert.equal(Buffer.from(await searchBackground.arrayBuffer()).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   assert.equal((await fetch(base + '/missing')).status, 404);
+  assert.equal((await fetch(base + '/msx/admin/')).status, 404);
   assert.equal((await fetch(base + '/health', {method:'POST'})).status, 405);
   const preflight = await fetch(base + '/msx/access', {method:'OPTIONS', headers:{
     Origin:'https://msx.benzac.de', 'Access-Control-Request-Method':'POST',
