@@ -31,6 +31,41 @@ try {
   let played;
   await page.route('**/msx/web-tv/play/*',r=>{played=r.request().url().split('/').pop();return r.fulfill({json:{url:base+'/sample.m3u8'}});});
   await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
+  // Keep the initial catalog response pending to catch a password flash deterministically.
+  const startup=await browser.newPage({viewport:{width:1280,height:720}});
+  let releaseCatalog;
+  const pendingCatalog=new Promise(resolve=>{releaseCatalog=resolve;});
+  let requests=0;
+  await startup.route('**/msx/web-tv/catalog',async r=>{
+    requests++;
+    if(requests===1){await pendingCatalog;return r.fulfill({json:{groups:[{name:'Cinema',channels}]}});}
+    if(requests===2)return r.fulfill({status:503,json:{error:'Unavailable'}});
+    if(requests===3)return r.fulfill({status:401,json:{error:'Login required'}});
+    return r.fulfill({json:{groups:[{name:'Cinema',channels}]}});
+  });
+  await startup.route('**/msx/access',r=>r.fulfill({json:{response:{status:200}}}));
+  try {
+    await startup.goto(base+'/msx/web-tv');
+    await startup.locator('#loading').waitFor({state:'visible'});
+    assert.equal(await startup.locator('#login').isVisible(),false);
+    assert.equal(await startup.locator('#code').isVisible(),false);
+    await startup.keyboard.press('ArrowDown');
+    assert.equal(await startup.locator('#login').isVisible(),false);
+    releaseCatalog();
+    await startup.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+    assert.equal(await startup.locator('#login').isVisible(),false);
+    assert.equal(await startup.locator('#loading').isVisible(),false);
+    await startup.reload();
+    await startup.locator('#loading-retry').waitFor({state:'visible'});
+    assert.equal(await startup.locator('#login').isVisible(),false);
+    await startup.keyboard.press('Enter');
+    await startup.locator('#code').waitFor({state:'visible'});
+    assert.equal(await startup.locator('#loading').isVisible(),false);
+    await startup.locator('#code').fill('111111111111');
+    await startup.locator('#login-form button').click();
+    await startup.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+    assert.equal(await startup.locator('#login').isVisible(),false);
+  } finally {releaseCatalog();await startup.close();}
   await page.goto(base+'/msx/web-tv');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.locator('#guide .genre-art').waitFor({state:'visible'});
