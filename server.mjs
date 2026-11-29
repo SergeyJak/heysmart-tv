@@ -317,7 +317,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const starred = extras?.state.favorites.includes(id);
       const preview = guidePreview(c, extras?.guide, now);
       // Debounce expensive EPG redraws while the remote repeats; keep native focus responsive.
-      const selection = {action: 'delay:channel-guide:0.15:update:content:overlay:guide', data: preview};
+      const selection = {important:true, action: 'delay:channel-guide:0.15:data', data: {actions:[{action:'update:content:overlay:guide',data:preview}]}};
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
         text: programme ? tone(clock.format(programme.start),theme.accent) + '  ' + safeText(programme.title) : safeText(c.group || 'Телепрограмма недоступна'),
         truncation:'headline|text',
@@ -697,7 +697,7 @@ export function createServer(env = process.env) {
           const batch = matches.slice(offset,offset+limit);
           const items = batch.length ? channelPage(batch,'Поиск каналов',base.origin,await loadExtras(profile, channels))
             .items.map(({selection,...item}, i) => ({...item, id:'channel-' + (offset+i),
-              ...(nativeAuthorized ? {} : {image:undefined,imageWidth:undefined,imageFiller:undefined,imageOverlay:undefined,action:'execute:user:' + base.origin + '/msx/remember/' + channelId(batch[i])})})) : [];
+              ...(nativeAuthorized ? {} : {image:undefined,imageWidth:undefined,imageFiller:undefined,imageOverlay:undefined,options:undefined,action:'execute:user:' + base.origin + '/msx/remember/' + channelId(batch[i])})})) : [];
           return send(200,{headline:'Поиск каналов',hint:'Найдено: '+matches.length,template,items},{'Referrer-Policy':'no-referrer'});
         }
         case '/msx/tv.json': {
