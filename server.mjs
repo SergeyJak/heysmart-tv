@@ -6,7 +6,9 @@ import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
 import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
-const VERSION = '0.7.4';
+import { ADMIN_PATH, createAdmin } from './admin.mjs';
+
+const VERSION = '0.7.5';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -408,6 +410,7 @@ export function createServer(env = process.env) {
     }
     return valid.filter(p => !duplicates.has(p.code));
   };
+  const admin = createAdmin(env, base, profiles);
   const getSession = async req => getSessionToken(tokenFrom(req));
   const getSessionToken = async token => {
     if (!sessionDir || !token) return null;
@@ -492,6 +495,21 @@ export function createServer(env = process.env) {
     try {
       const requestUrl = new URL(req.url, 'http://localhost');
       const path = requestUrl.pathname;
+      if (path === ADMIN_PATH || path === ADMIN_PATH + 'code' || path === ADMIN_PATH.slice(0, -1)) {
+        if (!admin) {
+          res.writeHead(404, {'Cache-Control': 'no-store'});
+          return res.end();
+        }
+        if (req.method === 'GET' && path === ADMIN_PATH.slice(0, -1)) {
+          res.writeHead(308, {Location: ADMIN_PATH, 'Cache-Control': 'no-store'});
+          return res.end();
+        }
+        if (path === ADMIN_PATH.slice(0, -1)) {
+          res.writeHead(405, {Allow: 'GET', 'Cache-Control': 'no-store'});
+          return res.end();
+        }
+        return await admin(req, res, path);
+      }
       if (['POST','OPTIONS'].includes(req.method) && path.startsWith('/msx/') && req.headers.origin && req.headers.origin !== allowedOrigin && req.headers.origin !== base.origin)
         return send(403, { error: 'Origin not allowed' });
       if (req.method === 'OPTIONS' && path.startsWith('/msx/')) {

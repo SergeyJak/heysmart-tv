@@ -67,3 +67,25 @@ The hero SVGs include a finite, subtle 8-second glow cycle repeated twice; unsup
 
 ### Channel playback
 While watching IPTV, press OK or Back to open the channel list at the current channel. Press Down to open the channel card with the current XMLTV programme when available. Choose «В избранное» or press the yellow key on supported remotes to toggle the favourite while playback continues. Back from the channel card opens the channel list. The live channel stays visible behind the channel list. Leaving the list for the IPTV categories stops playback. Categories, search, sign-in and the home screen show the standard Midnight background. CH+/CH− switch channels during playback started from a list.
+
+## TV access codes for the administrator
+
+The private browser page at `https://tv.heysmart.lv/msx/admin/` shows the profiles with valid codes. Each code is fetched on demand. The browser prompts for username `admin` and a separate randomly generated password.
+
+On a systemd VPS, create the root-only administrator password file once:
+
+```sh
+sudo install -d -m 0700 /etc/heysmart-tv
+sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/heysmart-tv/tv-admin-password'
+sudo cat /etc/heysmart-tv/tv-admin-password
+```
+
+Save the output as the admin password in your password manager. Run `sudo systemctl edit heysmart-tv.service` and add this service override:
+
+```ini
+[Service]
+LoadCredential=tv-admin-password:/etc/heysmart-tv/tv-admin-password
+Environment=TV_ADMIN_PASSWORD_FILE=%d/tv-admin-password
+```
+
+Restart the service with `sudo systemctl restart heysmart-tv.service`. The existing HTTPS route for `/msx/*` serves the admin page. Preserve the browser's `Authorization` and `Origin` headers in the proxy. The admin page is disabled when `TV_ADMIN_PASSWORD_FILE` is unset.
