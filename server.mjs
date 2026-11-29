@@ -8,7 +8,9 @@ import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, 
 
 import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
-const VERSION = '0.7.6';
+import { channelScrollPlugin } from './channel-scroll.mjs';
+
+const VERSION = '0.7.7';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -298,13 +300,23 @@ function livePanel(channel, programme, starred, playerUrl) {
   };
 }
 
+function channelListReady(base, accelerate, exitAction) {
+  const ready = 'trigger:foreground:shot:' + exitAction;
+  return accelerate ? {action: 'data', data: {actions: [
+    {action: ready},
+    {action: 'interaction:load:' + base + '/msx/channel-scroll.html'}
+  ]}} : {action: ready};
+}
+
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   // A native list scrolls to the focused row's template group. Keep groups to one row
   // unless more rows are needed to fit within MSX's 1024-group limit.
   const rowsPerGroup = Math.max(1, Math.ceil(channels.length / 1024));
+  const list = base && channels.length >= 8 ? 'heysmart-channels-' + randomBytes(8).toString('hex') : null;
   return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...backdrop(base, true),
     // The native player hides its content on Back. Continue to the catalog when the list closes.
-    ...(base ? {ready: {action: 'trigger:foreground:shot:[player:stop|back]'}} : {}),
+    ...(base ? {ready: channelListReady(base, list, '[player:stop|back]')} : {}),
+    ...(list ? {flag: list} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
     template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,' + rowsPerGroup, enumerate:true, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
@@ -312,10 +324,16 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const now = Date.now();
       const programme = currentProgram(extras?.guide, c.tvgId, now);
       const starred = extras?.state.favorites.includes(id);
+      const preview = guidePreview(c, extras?.guide, now);
+      const selection = {important: true, action: 'update:content:overlay:guide', data: preview};
+      if (list) {
+        selection.action = '[update:content:overlay:guide|event:heysmart-channel-focus]';
+        selection.data = {...preview, list, index: i, count: channels.length};
+      }
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
         text: programme ? tone(clock.format(programme.start),theme.accent) + '  ' + safeText(programme.title) : safeText(c.group || 'Телепрограмма недоступна'),
         truncation:'headline|text',
-        selection: {important:true,action:'update:content:overlay:guide',data:guidePreview(c,extras?.guide,now)},
+        selection,
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
         ...channelPlayback(c, base, true),
@@ -554,7 +572,7 @@ export function createServer(env = process.env) {
           const list = channelPage(entries, channel.group, base.origin, {guide, state});
           list.items[entries.indexOf(channel)].focus = true;
           // Shortcuts can start outside the catalog, so open the categories explicitly.
-          list.ready.action = 'trigger:foreground:shot:[player:stop|back|content:user:' + base.origin + '/msx/tv.json]';
+          list.ready = channelListReady(base.origin, list.flag, '[player:stop|back|content:user:' + base.origin + '/msx/tv.json]');
           return send(200, list);
         }
         const programme = currentProgram(guide, channel.tvgId);
@@ -629,6 +647,19 @@ export function createServer(env = process.env) {
         return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      if (path === '/msx/channel-scroll.html') {
+        let origin;
+        try { origin = new URL(allowedOrigin).origin; } catch { return send(404, {error: 'MSX origin unavailable'}); }
+        if (!origin.startsWith('https://') && !origin.startsWith('http://')) return send(404, {error: 'MSX origin unavailable'});
+        const plugin = channelScrollPlugin(origin);
+        const scriptHash = createHash('sha256').update(plugin.script).digest('base64');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; script-src 'sha256-" + scriptHash + "'; frame-ancestors " + origin
+        });
+        return res.end(plugin.html);
+      }
       if (path === '/msx/art/live-shade.png') {
         res.writeHead(200, {...headers, 'Content-Type':'image/png', 'Cache-Control':'public, max-age=86400'});
         return res.end(playbackShadePng);
