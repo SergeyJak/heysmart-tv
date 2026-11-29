@@ -8,7 +8,7 @@ import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, 
 
 import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
-const VERSION = '0.7.5';
+const VERSION = '0.7.6';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -299,11 +299,14 @@ function livePanel(channel, programme, starred, playerUrl) {
 }
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
+  // A native list scrolls to the focused row's template group. Keep groups to one row
+  // unless more rows are needed to fit within MSX's 1024-group limit.
+  const rowsPerGroup = Math.max(1, Math.ceil(channels.length / 1024));
   return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...backdrop(base, true),
     // The native player hides its content on Back. Continue to the catalog when the list closes.
     ...(base ? {ready: {action: 'trigger:foreground:shot:[player:stop|back]'}} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
-    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:true, centration:'text', color: theme.surface, round: true },
+    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,' + rowsPerGroup, enumerate:true, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
       const id = channelId(c);
       const now = Date.now();

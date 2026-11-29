@@ -305,7 +305,11 @@ test('single column, focused guide, progress and name search', () => {
   const second={name:'Первый канал',group:'Общие',url:'https://example.test/two.m3u8'};
   const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
-  assert.equal(page.template.area,'0,0,6,6');
+  assert.equal(page.template.area,'0,0,6,1');
+  assert.equal(channelPage(Array(1024).fill(channel)).template.area,'0,0,6,1');
+  const longList = channelPage(Array(5000).fill(channel));
+  assert.equal(longList.template.area,'0,0,6,5');
+  assert.equal(longList.items.length,5000);
   assert.equal(page.template.enumerate,true);
   assert.equal(page.ready.action, 'trigger:foreground:shot:[player:stop|back]');
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
