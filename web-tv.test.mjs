@@ -119,3 +119,14 @@ test('TV Lab reuses Midnight design tokens and local artwork',async()=>{
   assert.match(webTvCss,/live-shade\.png/);
   assert.match(webTvHtml,/id="playerbar" hidden/);
 });
+
+test('web search matches partial names, multiple words, Russian ё and removes favorite duplicates',async()=>{
+  const {searchWebChannels}=await import('./web-tv.mjs');
+  const a={id:'a',name:'Ёлка HD'}, b={id:'b',name:'Cinema World HD'}, c={id:'c',name:'Cinema Kids'};
+  const groups=[{id:'favorites',channels:[a]},{channels:[a,b,c]}];
+  assert.deepEqual(searchWebChannels(groups,'елка hd'),[a]);
+  assert.deepEqual(searchWebChannels(groups,'WORLD cinema'),[b]);
+  assert.deepEqual(searchWebChannels(groups,'cinema'),[b,c]);
+  assert.deepEqual(searchWebChannels(groups,' '),[]);
+  assert.deepEqual(searchWebChannels(groups,'nonexistent'),[]);
+});
