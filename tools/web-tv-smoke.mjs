@@ -18,7 +18,7 @@ try {
     HTMLMediaElement.prototype.pause=function(){};
     HTMLMediaElement.prototype.load=function(){};
   });
-  const channels=Array.from({length:500},(_,i)=>({id:String(i).padStart(32,'0'),number:i+1,name:'Channel '+(i+1),programme:{title:'Programme '+(i+1),description:'Detailed guide for channel '+(i+1),time:'09:00 – 10:00',progress:.5},next:[]}));
+  const channels=Array.from({length:500},(_,i)=>({id:String(i).padStart(32,'0'),number:i+1,name:i===499?'AAA Channel 500':'Channel '+(i+1),programme:{title:'Programme '+(i+1),description:'Detailed guide for channel '+(i+1),time:'09:00 – 10:00',progress:.5},next:[]}));
   const favorites=[];
   await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:{groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},{name:'Cinema',channels,art:'/msx/art/category-0.svg?v=2'}]}}));
   await page.route('**/msx/web-tv/info/*',r=>{const c=channels.find(c=>c.id===r.request().url().split('/').pop());return r.fulfill({json:c});});
@@ -71,6 +71,22 @@ try {
   const current=async()=>Number((await page.locator('#counter').innerText()).split(' / ')[0]);
   assert.equal(await current(),1);
   await assertLayout('Channel 1');
+  assert.equal(await page.locator('#sort-controls').isVisible(),true);
+  assert.equal(await page.locator('#sort-recent').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('#sort-recent').evaluate(el=>document.activeElement===el),true);
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#sort-alpha').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('ArrowDown');
+  await assertLayout('AAA Channel 500');
+  await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#sort-number').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('ArrowDown');
+  await assertLayout('Channel 1');
+  await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('#sort-recent').getAttribute('aria-pressed'),'true');
+  await assertLayout('Channel 1');
   assert.equal(await page.locator('.channel').count(),12);
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(100);
@@ -121,7 +137,14 @@ try {
   assert.equal(await page.locator('#player').isVisible(),true);
   await page.keyboard.press('Enter');
   await page.locator('#browser').waitFor({state:'visible'});
-  assert.equal(await current(),stopped);
+  assert.equal(await current(),1);
+  await assertLayout('★ Channel '+stopped);
+  // Switch to numbers, where the watched channel returns to its original number.
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');await page.keyboard.press('ArrowDown');
+  await assertLayout('Channel 1');
+  await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');await page.keyboard.press('ArrowDown');
+  await assertLayout('★ Channel '+stopped);
   await page.keyboard.press('Escape');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.keyboard.press('ArrowUp');
@@ -204,7 +227,7 @@ try {
   assert.equal(await page.locator('.channel').count(),12);
   await page.keyboard.press('Enter');
   await page.locator('#player').waitFor({state:'visible'});
-  assert.equal(played,channels[0].id);
+  assert.equal(played,channels[stopped-1].id);
   await page.keyboard.press('Enter');
   await page.locator('#heading').filter({hasText:'Поиск: CHA'}).waitFor();
   await page.keyboard.press('Escape');
@@ -216,7 +239,7 @@ try {
   await page.goto(base+'/msx/web-tv?from=msx');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   assert.equal(await page.locator('#exit-msx').count(),0);
-  assert.equal(await page.locator('header button').count(),1);
+  assert.equal(await page.locator('header button:visible').count(),1);
   assert.equal(await page.locator('#search-open svg').count(),1);
   await page.keyboard.press('Escape');
   await page.waitForURL(base+'/msx/home.json');

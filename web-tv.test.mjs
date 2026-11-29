@@ -81,6 +81,8 @@ test('standalone catalog and playback require session and never publish other pr
   assert.equal((await request(path,{headers})).status,405);
   assert.equal((await(await request(path,{method:'POST',headers})).json()).url,'https://example.test/b.m3u8');
   assert.equal((await catalog()).groups[1].channels[0].name,'Beta');
+  assert.deepEqual((await catalog()).recent,[data.groups[1].channels[1].id]);
+  assert.deepEqual((await (await request('/msx/web-tv/catalog',{headers:other})).json()).recent,[]);
   const id=data.groups[1].channels[1].id;
   const favorite='/msx/web-tv/favorite/'+id, info='/msx/web-tv/info/'+id;
   assert.equal((await request(info)).status,401);
@@ -147,4 +149,18 @@ test('keyboard vertical navigation follows the nearest visual column in centered
   }
   assert.doesNotMatch(webTvHtml,/id="exit-msx"/);
   assert.match(webTvHtml,/id="search-open"[^>]*aria-label="Поиск каналов"><svg/);
+});
+
+test('channel sort modes are independent, preserve IDs/numbers and do not mutate the catalog',async()=>{
+  const {sortWebChannels}=await import('./web-tv.mjs');
+  const a={id:'a',number:51,name:'Киномикс'}, b={id:'b',number:37,name:'Альфа'}, c={id:'c',number:1,name:'Бета'}, d={id:'d',number:2,name:'Гамма'};
+  const list=[c,d,b,a];
+  const ids=entries=>entries.map(x=>x.id);
+  assert.deepEqual(ids(sortWebChannels(list,'recent',['a','b'])),['a','b','c','d']);
+  assert.deepEqual(ids(sortWebChannels(list,'recent',['d','a','b'])),['d','a','b','c']);
+  assert.deepEqual(ids(sortWebChannels(list,'alpha',['a','b'])),['b','c','d','a']);
+  assert.deepEqual(ids(sortWebChannels(list,'number',['a','b'])),['c','d','b','a']);
+  assert.deepEqual(ids(list),['c','d','b','a']);
+  assert.deepEqual(list.map(x=>x.number),[1,2,37,51]);
+  assert.deepEqual(ids(sortWebChannels([{id:'x',number:1},{id:'y',number:1},{id:'z'}],'number',[])),['x','y','z']);
 });

@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.9';
+const VERSION = '0.8.10';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -623,7 +623,7 @@ export function createServer(env = process.env) {
         const categories=[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}));
         const byId=new Map(categories.flatMap(group=>group.channels.map(c=>[c.id,c])));
         const favorites=extras.state.favorites.map(id=>byId.get(id)).filter(Boolean);
-        return send(200,{groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
+        return send(200,{recent:extras.state.recent,groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);
