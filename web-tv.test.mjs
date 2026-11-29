@@ -59,7 +59,7 @@ test('standalone catalog and playback require session and never publish other pr
   const shell=await request('/msx/web-tv');
   assert.equal(shell.status,200);
   assert.match(shell.headers.get('content-security-policy'),/frame-ancestors 'none'/);
-  assert.match(await shell.text(),/LAB/);
+  assert.match(await shell.text(),/MIDNIGHT · LIVE TV/);
   assert.equal((await request('/msx/web-tv/client.js')).status,200);
   assert.equal((await request('/msx/web-tv/catalog')).status,401);
   const login=async code=>({Cookie:(await request('/msx/access',{method:'POST',body:JSON.stringify({code})})).headers.get('set-cookie').split(';')[0]});
@@ -67,6 +67,7 @@ test('standalone catalog and playback require session and never publish other pr
   const catalog=async()=>await(await request('/msx/web-tv/catalog',{headers})).json();
   const data=await catalog();
   assert.equal(data.groups.length,1);
+  assert.equal(data.groups[0].art,'/msx/art/category-7.svg?v=2');
   assert.deepEqual(data.groups[0].channels.map(c=>c.name),['Alpha','Beta']);
   assert.equal(data.groups[0].channels[0].number,10);
   assert.doesNotMatch(JSON.stringify(data),/m3u8|Other/);
@@ -91,4 +92,13 @@ test('legacy TV geometry uses explicit dimensions without modern inset or grid s
   assert.match(webTvCss,/\.channel\{[^}]*width:100%/);
   assert.match(webTvCss,/#list\{[^}]*width:46%;height:100%/);
   assert.match(webTvCss,/#player\{[^}]*width:100%;height:100%/);
+});
+
+test('TV Lab reuses Midnight design tokens and local artwork',async()=>{
+  const {webTvCss,webTvHtml}=await import('./web-tv.mjs');
+  const {midnight}=await import('./theme.mjs');
+  for(const color of [midnight.background,midnight.surface,midnight.panel,midnight.accent,midnight.accentSurface]) assert.ok(webTvCss.includes(color));
+  assert.match(webTvCss,/midnight\.png/);
+  assert.match(webTvCss,/live-shade\.png/);
+  assert.match(webTvHtml,/id="playerbar" hidden/);
 });

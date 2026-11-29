@@ -19,12 +19,15 @@ try {
     HTMLMediaElement.prototype.load=function(){};
   });
   const channels=Array.from({length:500},(_,i)=>({id:String(i).padStart(32,'0'),number:i+1,name:'Channel '+(i+1),programme:{title:'Programme '+(i+1),description:'Detailed guide for channel '+(i+1),time:'09:00 – 10:00',progress:.5},next:[]}));
-  await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:{groups:[{name:'Cinema',channels}]}}));
+  await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:{groups:[{name:'Cinema',channels,art:'/msx/art/category-0.svg?v=2'}]}}));
   let played;
   await page.route('**/msx/web-tv/play/*',r=>{played=r.request().url().split('/').pop();return r.fulfill({json:{url:base+'/sample.m3u8'}});});
   await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
   await page.goto(base+'/msx/web-tv');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  await page.locator('#guide .genre-art').waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#guide .genre-art').naturalWidth>0);
+  assert.equal(await page.locator('.channel.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(22, 69, 63)');
   const assertLayout=async(expected)=>{
     const layout=await page.evaluate(()=>{
       const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};
@@ -62,6 +65,7 @@ try {
   assert.equal(await current(),stopped,'release must stop selection');
   assert.equal(await page.locator('.channel').count(),12);
   assert.match(await page.locator('#guide').innerText(),new RegExp('Detailed guide for channel '+stopped));
+  assert.equal(await page.locator('.guide-track div').evaluate(el=>el.style.width),'50%');
   await assertLayout('Channel '+stopped);
   await page.keyboard.press('Enter');
   await page.locator('#player').waitFor({state:'visible'});
@@ -70,6 +74,10 @@ try {
   assert.equal(bounds.width,1280);
   assert.equal(bounds.height,720);
   assert.equal(played,channels[stopped-1].id);
+  await page.locator('#playerbar').waitFor({state:'visible'});
+  assert.equal(await page.locator('#player-title').textContent(),channels[stopped-1].name);
+  assert.equal(await page.locator('#player-programme').textContent(),channels[stopped-1].programme.title);
+  await page.locator('#playerbar').waitFor({state:'hidden',timeout:10000});
   await page.keyboard.press('Enter');
   await page.locator('#browser').waitFor({state:'visible'});
   assert.equal(await current(),stopped);

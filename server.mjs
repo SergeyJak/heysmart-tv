@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.3';
+const VERSION = '0.8.4';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -562,7 +562,7 @@ export function createServer(env = process.env) {
         const css = path.endsWith('.css');
         res.writeHead(200,{'Content-Type':html?'text/html; charset=utf-8':css?'text/css; charset=utf-8':'application/javascript; charset=utf-8',
           'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-          'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
+          'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
         return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
       }
       const webPlay = /^\/msx\/web-tv\/play\/([a-f0-9]{32})$/.exec(path);
@@ -596,7 +596,7 @@ export function createServer(env = process.env) {
             favorite:extras.state.favorites.includes(channelId(c)),
             programme:p?{...format(p),description:safeDescription(p.description),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:future});
         }
-        return send(200,{groups:[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels}))},{'Access-Control-Allow-Origin':base.origin});
+        return send(200,{groups:[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}))},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);
