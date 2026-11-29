@@ -54,7 +54,7 @@ function client(createScroll) {
     }
   }
   function setGuide(item) {
-    if (!item) {guide.textContent='Нет каналов. Добавляйте любимые каналы из меню просмотра.';return;}
+    if (!item) {lastGuide=mode+'|undefined';guide.textContent='Нет каналов. Добавляйте любимые каналы из меню просмотра.';return;}
     var key=mode+'|'+(item.id||item.name);
     if (key===lastGuide) return;
     lastGuide=key; guide.textContent='';
@@ -175,7 +175,7 @@ function client(createScroll) {
         if(mode==='channels'&&groups[groupIndex]&&groups[groupIndex].id==='favorites'){
           var index=groups[groupIndex].channels.findIndex(function(c){return c.id===selectedId;});
           showList('channels',index<0?Math.min(selected,Math.max(0,groups[groupIndex].channels.length-1)):index);
-        }else if(scroll)render(scroll.frame(performance.now()));
+        }else if(scroll){lastGuide='';render(scroll.frame(performance.now()));}
       }
     });
   }
