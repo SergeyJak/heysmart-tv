@@ -266,7 +266,7 @@ function client(createScroll, searchWebChannels) {
       favoritePending=false;if(infoOpen){paintInfo();$('info-favorite').focus();}
       if(mode==='channels'||mode==='groups'){
         var selectedId=entries[selected]&&entries[selected].id;
-        if(mode==='channels'&&groups[groupIndex]&&groups[groupIndex].id==='favorites'){
+        if(mode==='channels'&&!searchResults&&groups[groupIndex]&&groups[groupIndex].id==='favorites'){
           var index=groups[groupIndex].channels.findIndex(function(c){return c.id===selectedId;});
           showList('channels',index<0?Math.min(selected,Math.max(0,groups[groupIndex].channels.length-1)):index);
         }else if(scroll){lastGuide='';render(scroll.frame(performance.now()));}
