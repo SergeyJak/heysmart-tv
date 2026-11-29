@@ -29,6 +29,7 @@ def timestamp(value):
 
 def build(source, now):
     guide = {}
+    icons = {}
     opener = gzip.open if str(source).endswith(".gz") else open
     with opener(source, "rb") as stream:
         events = ET.iterparse(stream, events=("start", "end"))
@@ -42,13 +43,20 @@ def build(source, now):
                 if channel and title and start is not None and stop is not None and start < stop and stop > now and start < now + 6 * 3600000:
                     items = guide.setdefault(channel, [])
                     if len(items) < 100 or start < items[-1][0]:
-                        insort_right(items, (start, stop, title[:250]))
+                        description = " ".join((node.findtext("desc") or "").split())[:1000]
+                        insort_right(items, (start, stop, title[:250], description))
                         if len(items) > 100:
                             items.pop()
                 root.remove(node)
             elif node.tag == "channel":
+                icon = node.find("icon")
+                if node.get("id") and icon is not None and icon.get("src"):
+                    icons[node.get("id")] = icon.get("src")[:2048]
                 root.remove(node)
-    return {channel: [{"start": start, "stop": stop, "title": title} for start, stop, title in items]
+    return {channel: [{"start": start, "stop": stop, "title": title,
+                       **({"description": description} if description else {}),
+                       **({"icon": icons[channel]} if channel in icons and index == 0 else {})}
+                      for index, (start, stop, title, description) in enumerate(items)]
             for channel, items in guide.items()}
 
 def atomic_json(path, value):
