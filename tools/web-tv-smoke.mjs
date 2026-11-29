@@ -43,7 +43,12 @@ try {
     if(requests===3)return r.fulfill({status:401,json:{error:'Login required'}});
     return r.fulfill({json:{groups:[{name:'Cinema',channels}]}});
   });
-  await startup.route('**/msx/access',r=>r.fulfill({json:{response:{status:200}}}));
+  let loginAttempts=0;
+  await startup.route('**/msx/access',r=>{
+    loginAttempts++;
+    assert.deepEqual(r.request().postDataJSON(),{code:'111111111111'});
+    return r.fulfill({json:{response:loginAttempts===1?{status:400,message:'Неверный код'}:{status:200}}});
+  });
   try {
     await startup.goto(base+'/msx/web-tv');
     await startup.locator('#loading').waitFor({state:'visible'});
@@ -61,10 +66,31 @@ try {
     await startup.keyboard.press('Enter');
     await startup.locator('#code').waitFor({state:'visible'});
     assert.equal(await startup.locator('#loading').isVisible(),false);
-    await startup.locator('#code').fill('111111111111');
-    await startup.locator('#login-form button').click();
+    const focused=()=>startup.locator('#login-keys .key-active').getAttribute('data-login-key');
+    assert.equal(await focused(),'1');
+    await startup.keyboard.press('ArrowRight');
+    assert.equal(await focused(),'2');
+    await startup.keyboard.press('ArrowDown');
+    assert.equal(await focused(),'5');
+    await startup.keyboard.press('Enter');
+    assert.equal(await startup.locator('#code').inputValue(),'5');
+    await startup.keyboard.press('Backspace');
+    assert.equal(await startup.locator('#code').inputValue(),'');
+    await startup.keyboard.press('ArrowUp');
+    await startup.keyboard.press('ArrowLeft');
+    assert.equal(await focused(),'1');
+    for(let i=0;i<12;i++)await startup.keyboard.press('Enter');
+    assert.equal(await startup.locator('#code').inputValue(),'111111111111');
+    assert.equal(await focused(),'submit');
+    await startup.keyboard.press('Enter');
+    await startup.locator('#status').filter({hasText:'Неверный код'}).waitFor();
+    assert.equal(await focused(),'submit');
+    await startup.keyboard.press('Backspace');
+    await startup.keyboard.press('1');
+    await startup.keyboard.press('Enter');
     await startup.getByRole('heading',{name:'Категории',exact:true}).waitFor();
     assert.equal(await startup.locator('#login').isVisible(),false);
+    assert.equal(loginAttempts,2);
   } finally {releaseCatalog();await startup.close();}
   await page.goto(base+'/msx/web-tv');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
