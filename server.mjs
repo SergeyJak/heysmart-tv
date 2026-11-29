@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.4';
+const VERSION = '0.8.5';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -256,6 +256,15 @@ export function recentlyWatchedFirst(channels, recent = []) {
   return [...channels].sort((a,b) => (rank.get(channelId(a)) ?? Infinity) - (rank.get(channelId(b)) ?? Infinity));
 }
 const categoryId = group => hashId([group]);
+
+function webChannel(c,extras,now) {
+  const p=currentProgram(extras.guide,c.tvgId,now);
+  const format=p=>({title:p.title,time:clock.format(p.start)+' – '+clock.format(p.stop)});
+  const future=c.tvgId && Object.hasOwn(extras.guide,c.tvgId) && Array.isArray(extras.guide[c.tvgId]) ? extras.guide[c.tvgId].filter(p=>validProgramme(p)&&p.start>now).sort((a,b)=>a.start-b.start).slice(0,5).map(format) : [];
+  return {id:channelId(c),name:c.name,number:c.number,logo:channelLogo(c,extras.guide),
+    favorite:extras.state.favorites.includes(channelId(c)),
+    programme:p?{...format(p),description:safeDescription(p.description),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:future};
+}
 
 function channelPlayback(channel, base) {
   const playback = {action: 'video:' + channel.url, playerLabel: safeText(channel.name)};
@@ -565,6 +574,21 @@ export function createServer(env = process.env) {
           'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
         return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
       }
+      const webInfo = /^\/msx\/web-tv\/(info|favorite)\/([a-f0-9]{32})$/.exec(path);
+      if (webInfo) {
+        const [, operation, id] = webInfo;
+        if (req.method !== (operation === 'info' ? 'GET' : 'POST')) return send(405,{error:'Method not allowed'});
+        if (req.headers.origin && req.headers.origin !== base.origin) return send(403,{error:'Origin not allowed'});
+        const profile=await getSession(req);
+        if (!profile) return send(401,{error:'Login required'});
+        const channels=await loadChannels(profile);
+        const channel=channels.find(c=>c.streamId===id);
+        if (!channel) return send(404,{error:'Channel not found'});
+        const sameOrigin={'Access-Control-Allow-Origin':base.origin};
+        if(operation==='favorite') return send(200,{favorite:toggleFavorite(profile,channels,id)},sameOrigin);
+        const extras=await loadExtras(profile,channels);
+        return send(200,webChannel(channel,extras,Date.now()),sameOrigin);
+      }
       const webPlay = /^\/msx\/web-tv\/play\/([a-f0-9]{32})$/.exec(path);
       if (webPlay) {
         if (req.method !== 'POST') return send(405,{error:'Method not allowed'});
@@ -589,14 +613,12 @@ export function createServer(env = process.env) {
         const now=Date.now(), groups=new Map();
         for (const c of recentlyWatchedFirst(channels,extras.state.recent)) {
           if (!groups.has(c.group)) groups.set(c.group,[]);
-          const p=currentProgram(extras.guide,c.tvgId,now);
-          const format=p=>({title:p.title,time:clock.format(p.start)+' – '+clock.format(p.stop)});
-          const future=c.tvgId && Object.hasOwn(extras.guide,c.tvgId) && Array.isArray(extras.guide[c.tvgId]) ? extras.guide[c.tvgId].filter(p=>validProgramme(p)&&p.start>now).sort((a,b)=>a.start-b.start).slice(0,5).map(format) : [];
-          groups.get(c.group).push({id:channelId(c),name:c.name,number:c.number,logo:channelLogo(c,extras.guide),
-            favorite:extras.state.favorites.includes(channelId(c)),
-            programme:p?{...format(p),description:safeDescription(p.description),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:future});
+          groups.get(c.group).push(webChannel(c,extras,now));
         }
-        return send(200,{groups:[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}))},{'Access-Control-Allow-Origin':base.origin});
+        const categories=[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}));
+        const byId=new Map(categories.flatMap(group=>group.channels.map(c=>[c.id,c])));
+        const favorites=extras.state.favorites.map(id=>byId.get(id)).filter(Boolean);
+        return send(200,{groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);
