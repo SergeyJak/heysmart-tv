@@ -4,13 +4,14 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
-import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
+import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, tone, genreArt } from './theme.mjs';
 
 import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
 import { channelScrollPlugin } from './channel-scroll.mjs';
 
-const VERSION = '0.7.7';
+const VERSION = '0.7.8';
+const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -31,25 +32,14 @@ function artwork(name) {
 const card = (id, layout, title, color, action, extra = {}) =>
   ({ id, type: 'default', layout, title, round: true, color, action, ...extra });
 
-export function home(base, filmixAction, recent = []) {
-  const history = recent.slice(0, 3).map((channel, index) => ({
-    id: 'home-recent-' + index, type: 'default', layout: `${3 + index * 3},4,3,1`,
-    headline: safeText(channel.name), color: theme.surface, round: true,
-    centration: 'text', truncation: 'headline',
-    action: 'execute:user:' + base + '/msx/remember/' + channelId(channel)
-  }));
+export function home(base, filmixAction) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
     ...browseScreen(base), cache: false,
     pages: [{ items: [
-      card('tv', '0,0,7,4', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
+      card('tv', '0,1,6,4', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
-      card('filmix', '7,0,5,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' }),
-      {id:'history-label', color:'transparent', type:'space', layout:'0,4,3,1', headline:'Вы смотрели', centration:'text'},
-      ...(history.length ? history : [{id:'home-hint', color:'transparent', type:'space', layout:'3,4,9,1', headline:tone('Здесь появятся недавно открытые каналы'), centration:'text'}]),
-      {id:'effects-label',color:'transparent',type:'space',layout:'0,5,3,1',headline:'Переходы',centration:'text'},
-      {id:'effects',type:'default',layout:'3,5,3,1',headline:'Плавные',centration:'text',round:true,color:theme.utility,action:effectsAction},
-      {id:'no-effects',type:'default',layout:'6,5,3,1',headline:'Мгновенные',centration:'text',round:true,color:theme.utility,action:noEffectsAction}
+      card('filmix', '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
+        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' })
     ] }] };
 }
 
@@ -127,8 +117,8 @@ function distinguishStreams(channels) {
 }
 const emptyState = () => ({favorites: [], recent: []});
 function safeState(raw) {
-  const clean = a => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x)))].slice(0,100) : [];
-  return { favorites: clean(raw?.favorites), recent: clean(raw?.recent).slice(0,30) };
+  const clean = (a, max) => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x)))].slice(0,max) : [];
+  return { favorites: clean(raw?.favorites,100), recent: clean(raw?.recent,RECENT_MAX) };
 }
 const validProgramme = p => p && typeof p.title === 'string' && Number.isFinite(p.start) &&
   Number.isFinite(p.stop) && p.start >= -8.64e15 && p.stop <= 8.64e15 && p.start < p.stop;
@@ -243,6 +233,12 @@ const liveControls = Object.fromEntries(
     .map(button => ['button:' + button + ':display', false])
 );
 
+export function recentlyWatchedFirst(channels, recent = []) {
+  const rank = new Map(recent.map((id, index) => [id, index]));
+  return [...channels].sort((a,b) => (rank.get(channelId(a)) ?? Infinity) - (rank.get(channelId(b)) ?? Infinity));
+}
+const categoryId = group => hashId([group]);
+
 function channelPlayback(channel, base, fromList = false) {
   const playback = {action: 'video:' + channel.url, playerLabel: safeText(channel.name)};
   if (!base) return playback;
@@ -257,7 +253,8 @@ function channelPlayback(channel, base, fromList = false) {
     ...playback,
     properties: {
       ...liveControls,
-      'trigger:load': '[' + cancelBackgroundStop + '|player:hide|trigger:background:delay:iptv-background:0.2:quiet]',
+      'trigger:load': '[' + cancelBackgroundStop + '|player:hide|trigger:background:delay:iptv-background:0.2:quiet' +
+        (fromList ? '|execute:user:' + base + '/msx/watched/' + channelId(channel) : '') + ']',
       // Back from player content returns to the foreground before the next action.
       'trigger:player': '[' + keepPlaying + '|trigger:foreground:shot:' + channelsAction + '|' + programmeCard + ']',
       'trigger:back': openChannels,
@@ -352,15 +349,15 @@ export function catalog(channels, profile, base, logout = false, extras) {
   }
   const items = [...groups].sort(([a], [b]) => groupRank(a) - groupRank(b) || a.localeCompare(b, 'ru')).map(([group, entries], i) => {
     const rank = groupRank(group);
-    return card('group-' + i, '0,0,4,2', safeText(group), theme.surface, 'content:data', {
+    return card('group-' + i, '0,0,4,2', safeText(group), theme.surface, base ? 'content:user:' + base + '/msx/category/' + categoryId(group) : 'content:data', {
       ...(base ? {image:base + '/msx/art/category-' + (rank < 7 ? rank : 7) + '.svg?v=2', imageFiller:'cover', imageOverlay:1, titleFooter:channelCount(entries.length)} : {headline:safeText(group), text:channelCount(entries.length)}),
-      data:channelPage(entries, group, base, extras)
+      ...(!base ? {data:channelPage(recentlyWatchedFirst(entries, extras?.state.recent), group, base, extras)} : {})
     });
   });
   if (extras && base) {
     const byId = new Map(channels.map(c => [channelId(c), c]));
     const select = ids => ids.map(id=>byId.get(id)).filter(Boolean);
-    for (const [id, name, ids, color] of [['recent','Последние',extras.state.recent,theme.surface],['favorites','Избранное',extras.state.favorites,theme.surface]].reverse()) {
+    for (const [id, name, ids, color] of [['favorites','Избранное',extras.state.favorites,theme.surface]]) {
       const selected = select(ids);
       items.unshift({id,headline:name,text:tone(channelCount(selected.length)),layout:'0,0,4,1',centration:'text',color,action:'content:data',data:channelPage(selected,name,base,extras)});
     }
@@ -568,7 +565,7 @@ export function createServer(env = process.env) {
         }
         const {guide, state} = await loadExtras(profile, channels);
         if (requestUrl.searchParams.get('view') === 'channels') {
-          const entries = channels.filter(entry => entry.group === channel.group);
+          const entries = recentlyWatchedFirst(channels.filter(entry => entry.group === channel.group), state.recent);
           const list = channelPage(entries, channel.group, base.origin, {guide, state});
           list.items[entries.indexOf(channel)].focus = true;
           // Shortcuts can start outside the catalog, so open the categories explicitly.
@@ -594,7 +591,7 @@ export function createServer(env = process.env) {
         const prefs=readState(profile,channels);
         const state=searchState(req), query=state.query.trim();
         if (query) state.recent=[query,...state.recent.filter(x=>x!==query)].slice(0,5);
-        prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,30);
+        prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,RECENT_MAX);
         saveState(profile,prefs);
         return send(200,channelPlaybackResponse(channel, base.origin));
       }
@@ -603,7 +600,7 @@ export function createServer(env = process.env) {
         if (!profile) return send(200,actionResponse('error:Откройте IPTV заново'));
         return send(200,actionResponse(searchAction(base.origin,issueSearch(tokenFrom(req)))));
       }
-      const mutation = /^\/msx\/(favorite|remember)\/([a-f0-9]{32})$/.exec(path);
+      const mutation = /^\/msx\/(favorite|remember|watched)\/([a-f0-9]{32})$/.exec(path);
       if (mutation && req.method === 'POST') {
         const profile = await getSession(req);
         if (!profile) return send(200,actionResponse('error:Сначала войдите в профиль IPTV'));
@@ -617,9 +614,9 @@ export function createServer(env = process.env) {
           return send(200,actionResponse(added?'success:Добавлено в избранное':'success:Удалено из избранного'));
         }
         const state = readState(profile, channels);
-        state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,30);
+        state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,RECENT_MAX);
         saveState(profile,state);
-        return send(200,channelPlaybackResponse(channel, base.origin));
+        return send(200,operation === 'watched' ? actionResponse('quiet') : channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
@@ -647,6 +644,16 @@ export function createServer(env = process.env) {
         return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      const category = /^\/msx\/category\/([a-f0-9]{32})$/.exec(path);
+      if (category) {
+        const profile = await getSession(req);
+        if (!profile) return send(401,{error:'Откройте IPTV заново'});
+        const channels = await loadChannels(profile);
+        const entries = channels.filter(c => categoryId(c.group) === category[1]);
+        if (!entries.length) return send(404,{error:'Категория недоступна'});
+        const extras = await loadExtras(profile,channels);
+        return send(200,channelPage(recentlyWatchedFirst(entries,extras.state.recent),entries[0].group,base.origin,extras));
+      }
       if (path === '/msx/channel-scroll.html') {
         let origin;
         try { origin = new URL(allowedOrigin).origin; } catch { return send(404, {error: 'MSX origin unavailable'}); }
@@ -676,17 +683,7 @@ export function createServer(env = process.env) {
       switch (path) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
-        case '/msx/home.json': {
-          const profile=await getSession(req);
-          if (!profile) return send(200,home(base.origin,filmix));
-          try {
-            const channels=await loadChannels(profile);
-            const extras=await loadExtras(profile,channels);
-            const byId=new Map(channels.map(c=>[channelId(c),c]));
-            const recent=extras.state.recent.map(id=>byId.get(id)).filter(Boolean);
-            return send(200,home(base.origin,filmix,recent));
-          } catch { return send(200,home(base.origin,filmix)); }
-        }
+        case '/msx/home.json': return send(200,home(base.origin,filmix));
         case '/msx/search/ui': {
           const profile=await getSession(req);
           if (!profile) return send(200,accessPage(base.origin,Boolean(env.TV_PROFILES_FILE)));

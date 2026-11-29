@@ -27,7 +27,7 @@ TV → Television → Enter personal code. The first login uses a correct code v
 - Validate persistent sessions, favorites, EPG and paged search on actual TVs. Client playback recovery and telemetry remain future work.
 
 ## Favorites and recent selections (0.4.0)
-Open a channel's context menu (Menu key) and choose "В избранное" or "Смотреть и запомнить". The latter records the selected channel and opens native playback. Ordinary OK playback remains unchanged and is not automatically recorded yet. Return to the home screen and open Television again to refresh the lists. Preferences are saved atomically per profile under TV_PROFILES_FILE.preferences (owner-only). The most recent 30 manually remembered selections and up to 100 favorites are retained. Session cookies are required for these actions.
+Open a channel's context menu (Menu key) to add it to favorites or choose "Смотреть и запомнить". Ordinary OK playback records the channel via the native player load trigger, without changing the stream URL or restarting playback. Reopening a category fetches its current order: most recently watched channels first, then the remaining playlist order. The active player list stays stable while navigating. Viewing history is internal and no longer appears as a separate category or on the launcher. Preferences are saved atomically per profile under TV_PROFILES_FILE.preferences (owner-only). Up to 5000 recently watched channels and 100 favorites are retained. Session cookies are required. Physical TV verification of the player load trigger and accelerated focus navigation is required.
 
 ## Current programme (optional)
 Use the existing cabinet's trusted local XMLTV or gzip file. Run:
