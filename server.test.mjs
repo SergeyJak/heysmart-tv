@@ -149,6 +149,9 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(remembered.action,options[1].action);
   const normal = (await post(rememberPath+'?from=list',true)).data;
   assert.equal(normal.action,options[1].action);
+  assert.equal(normal.data.properties['tizen:display:mode'],'PLAYER_DISPLAY_MODE_FULL_SCREEN');
+  assert.equal(remembered.data.properties['tizen:display:mode'],'PLAYER_DISPLAY_MODE_FULL_SCREEN');
+  assert.equal(options[1].properties['tizen:display:mode'],'PLAYER_DISPLAY_MODE_FULL_SCREEN');
   assert.equal(normal.data.properties['control:action'], options[1].properties['control:action']);
   const liveChannel = group.data.items[0];
   const panelPath = rememberPath.replace('/remember/', '/player/');
@@ -352,6 +355,7 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.items[0].options.items[1].action,'video:'+channel.url);
   assert.equal(page.items[0].properties['trigger:load'],'[delay:iptv-background:cancel|player:hide|trigger:background:delay:iptv-background:0.2:quiet]');
   const controls = page.items[0].properties;
+  assert.equal(controls['tizen:display:mode'],'PLAYER_DISPLAY_MODE_FULL_SCREEN');
   assert.equal(controls['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content:user:https://example.test/msx/player/'+channelId(channel)+'?view=channels]');
   assert.equal(controls['trigger:back'], controls['control:action']);
   assert.equal(controls['trigger:player'],
