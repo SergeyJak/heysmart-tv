@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -271,6 +271,8 @@ function channelPlayback(channel, base) {
     ...playback,
     properties: {
       ...liveControls,
+      // Samsung AVPlay: stretch the decoded frame to the full screen for every IPTV channel.
+      'tizen:display:mode': 'PLAYER_DISPLAY_MODE_FULL_SCREEN',
       'trigger:load': '[' + cancelBackgroundStop + '|player:hide|trigger:background:delay:iptv-background:0.2:quiet]',
       // Back from player content returns to the foreground before the next action.
       'trigger:player': '[' + keepPlaying + '|trigger:foreground:shot:' + channelsAction + '|' + programmeCard + ']',
