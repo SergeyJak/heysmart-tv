@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
 import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
-const VERSION = '0.7.2';
+const VERSION = '0.7.3';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -293,6 +293,8 @@ function livePanel(channel, programme, starred, playerUrl) {
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...dark(base),
+    // The native player hides its content on Back. Continue to the catalog when the list closes.
+    ...(base ? {ready: {action: 'trigger:foreground:shot:[player:stop|back]'}} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
     template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,6', enumerate:true, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
@@ -525,6 +527,8 @@ export function createServer(env = process.env) {
           const entries = channels.filter(entry => entry.group === channel.group);
           const list = channelPage(entries, channel.group, base.origin, {guide, state});
           list.items[entries.indexOf(channel)].focus = true;
+          // Shortcuts can start outside the catalog, so open the categories explicitly.
+          list.ready.action = 'trigger:foreground:shot:[player:stop|back|content:user:' + base.origin + '/msx/tv.json]';
           return send(200, list);
         }
         const programme = currentProgram(guide, channel.tvgId);

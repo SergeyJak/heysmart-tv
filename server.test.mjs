@@ -143,6 +143,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await fetch(base+channelsPath)).status,401);
   const playerChannels = await (await fetch(base+channelsPath,{headers:{Cookie:cookie}})).json();
   assert.equal(playerChannels.type,'list');
+  assert.equal(playerChannels.ready.action, 'trigger:foreground:shot:[player:stop|back|content:user:https://example.test/msx/tv.json]');
   const focusedChannel = playerChannels.items.find(item=>item.focus);
   assert.equal(focusedChannel.action, liveChannel.action);
   assert.equal((await fetch(base+panelPath)).status,401);
@@ -297,6 +298,7 @@ test('single column, focused guide, progress and name search', () => {
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
   assert.equal(page.template.area,'0,0,6,6');
   assert.equal(page.template.enumerate,true);
+  assert.equal(page.ready.action, 'trigger:foreground:shot:[player:stop|back]');
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
