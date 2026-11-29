@@ -116,3 +116,6 @@ The default Television tile now opens `link:<PUBLIC_BASE_URL>/msx/web-tv?from=ms
 
 ### EPG coverage audit
 Run `node tools/audit-epg.mjs ~/.config/heysmart-tv/profiles.json` on the VPS before and after refreshing the guide indexes. Read-only; reports per-profile and category current EPG coverage, description coverage among current programmes and up to 30 missing-channel examples per reason. No access codes, playlist URLs or tokens are printed. Run using the service user's file permissions. No restart is required.
+
+### Gateway device identity
+Set `"playbackDevice": "sergey"` only on the Sergey entry in private profiles.json. The server adds `device=sergey` to matching same-origin gateway channel manifests after assigning channel IDs. Both web and native playback use the tagged URL. Other profiles, source playlist, authentication, preferences and EPG paths are unchanged. Use the gateway multi-output pilot for independent channels on a shared cabinet. Do not assign the same explicit identity to two TVs. Reopen playback after the configuration change.
