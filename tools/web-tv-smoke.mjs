@@ -51,6 +51,13 @@ try {
   assert.equal(await current(),stopped);
   await page.keyboard.press('Escape');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  assert.equal(await page.locator('#exit-msx').isVisible(),false);
+  await page.goto(base+'/msx/home.json');
+  await page.goto(base+'/msx/web-tv?from=msx');
+  await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  assert.equal(await page.locator('#exit-msx').isVisible(),true);
+  await page.keyboard.press('Escape');
+  await page.waitForURL(base+'/msx/home.json');
   assert.deepEqual(errors,[]);
   console.log('Chromium: virtual rows, single-step, held acceleration, release, EPG, play and return passed');
 }finally{
