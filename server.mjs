@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.6';
+const VERSION = '0.8.7';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -129,7 +129,12 @@ const validProgramme = p => p && typeof p.title === 'string' && Number.isFinite(
   Number.isFinite(p.stop) && p.start >= -8.64e15 && p.stop <= 8.64e15 && p.start < p.stop;
 export function currentProgram(guide, id, now = Date.now()) {
   if (!id || !guide || !Object.hasOwn(guide,id) || !Array.isArray(guide[id])) return null;
-  return guide[id].find(p => validProgramme(p) && p.start <= now && now < p.stop) || null;
+  const entries=guide[id];
+  const first=entries.find(p => validProgramme(p) && p.start <= now && now < p.stop);
+  if(!first || safeDescription(first.description))return first||null;
+  // Only enrich from an identical programme, never borrow a different show's synopsis.
+  const richer=entries.find(p=>validProgramme(p)&&p.start===first.start&&p.stop===first.stop&&p.title===first.title&&safeDescription(p.description));
+  return richer||first;
 }
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Europe/Riga'});
 const channelForms = new Intl.PluralRules('ru');
