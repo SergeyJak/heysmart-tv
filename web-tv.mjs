@@ -233,7 +233,7 @@ function client(createScroll) {
 export function webTvClientScript() {
   return '('+client.toString()+')('+createScroll.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=085"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="exit-msx" hidden>В MSX</button><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><button id="info-close">Закрыть</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=085"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=086"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><button id="exit-msx" hidden>В MSX</button><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><button id="info-close">Закрыть</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=085"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -283,12 +283,14 @@ video{width:100%;height:100%;object-fit:fill}
 .player-details{min-width:0;max-width:75%}
 #player-title{display:block;margin:.2em 0;font-size:1.3em}
 #player-programme{font-size:.85em;color:${theme.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#player-info{position:absolute;left:4vw;right:4vw;bottom:4vh;padding:2vw 3vw;background:rgba(16,25,35,.96);border:1px solid ${theme.track};border-radius:14px;max-height:65vh;overflow:hidden}
+#player-info{position:absolute;left:0;right:0;bottom:0;width:100%;padding:1.2vw 4vw;background:rgba(9,13,21,.20);border:0;border-radius:0;max-height:65vh;overflow:hidden;text-shadow:0 1px 3px #000,0 0 5px #000}
 #info-channel{margin:.35em 0;font-size:1.4em}
 #info-programme{margin:.3em 0;font-size:1.05em}
-#info-description{font-size:.85em;line-height:1.4;max-height:7em;overflow:auto;color:${theme.muted}}
-#info-favorite{background:${theme.accentSurface};border-color:${theme.accent};color:#F1F5FA;margin-right:1em}
+#info-description{font-size:.85em;line-height:1.4;max-height:7em;overflow:auto;color:#F1F5FA}
+#info-favorite{background:rgba(22,69,63,.45);border-color:${theme.accent};color:#F1F5FA;margin-right:1em}
 #info-favorite:disabled{opacity:.55}
-.info-hint{margin-top:.8em;font-size:.68em;color:${theme.muted}}
+.info-hint{margin-top:.8em;font-size:.68em;color:#F1F5FA}
+#info-close{background:rgba(9,13,21,.25);text-shadow:0 1px 3px #000}
+#info-favorite{text-shadow:0 1px 3px #000}
 #status{position:fixed;bottom:1vh;left:4vw;color:#FFD38A;pointer-events:none;z-index:5}
 `;
