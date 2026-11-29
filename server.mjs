@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -377,6 +377,7 @@ export function catalog(channels, profile, base, logout = false, extras) {
     }
   }
   if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:tone('По названию канала'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
+  if (extras && base) items.unshift({id:'web-tv-lab',headline:'Новый интерфейс ТВ',text:tone('Плавная прокрутка · тестовый режим'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'link:' + base + '/msx/web-tv?from=msx'});
   if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', layout:'0,0,4,1', centration:'text', color: theme.utility, action: 'execute:user:' + base + '/msx/logout' });
   return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channelCount(channels.length), ...browseScreen(base),
     template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },

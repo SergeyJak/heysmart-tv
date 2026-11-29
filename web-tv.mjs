@@ -5,6 +5,7 @@ function client(createScroll) {
   var $ = function(id) { return document.getElementById(id); };
   var list = $('list'), layer = $('rows'), guide = $('guide'), video = $('video');
   var lastOffset=-1; var groups = [], entries = [], scroll, groupIndex = 0, mode = 'groups', selected = 0, slots = [], rowHeight = 1, visible = 8, lastGuide = '', lastKey = 0, held = 0, raf = 0, playSerial = 0;
+  var launchedFromMsx = /(?:^|[?&])from=msx(?:&|$)/.test(location.search);
   var status = function(message) { $('status').textContent = message || ''; };
   var api = function(path, options) {
     return fetch(path, options).then(function(r) {
@@ -118,17 +119,27 @@ function client(createScroll) {
       status('');var promise=video.play();if(promise&&promise.catch)promise.catch(function(){if(mode==='player')status('Автозапуск не удался. Включите видео кнопкой Play на пульте или вернитесь в список.');});
     }).catch(function(e){if(serial===playSerial)status(e.message);});
   }
+  function returnToMsx(){
+    if(launchedFromMsx && window.history.length>1){stopHold();window.history.back();}
+    else status('Используйте кнопку Назад браузера для выхода.');
+  }
   function back(){
     playSerial++; stopHold();
     if(mode==='player'){video.pause();video.removeAttribute('src');video.load();showList('channels',selected);status('');}
     else if(mode==='channels')showList('groups',groupIndex);
+    else if(launchedFromMsx) returnToMsx();
   }
   $('back').addEventListener('click',back);
+  $('exit-msx').hidden=!launchedFromMsx;
+  $('exit-msx').addEventListener('click',returnToMsx);
   $('reload').addEventListener('click',load);
   video.addEventListener('error',function(){if(mode==='player')status('Этот браузер не смог воспроизвести поток. Используйте нативный MSX.');});
   document.addEventListener('keydown',function(e){
-    if(mode==='login')return;
     var code=e.keyCode||e.which, key=e.key;
+    if(mode==='login'){
+      if(launchedFromMsx && (key==='Escape'||key==='BrowserBack'||code===10009||code===461)){e.preventDefault();if(!e.repeat)returnToMsx();}
+      return;
+    }
     if(key==='ArrowUp'||key==='ArrowDown'||code===38||code===40){
       if(mode==='player')return;
       e.preventDefault();var dir=(key==='ArrowUp'||code===38)?-1:1;
@@ -149,5 +160,5 @@ function client(createScroll) {
 export function webTvClientScript() {
   return '('+client.toString()+')('+createScroll.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css"></head><body><header><strong>HeySmart TV</strong><span>LAB · экспериментальный экран</span><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar"><span id="player-title"></span><button id="back">Каналы / OK</button></div></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV Lab</title><link rel="stylesheet" href="/msx/web-tv/style.css"></head><body><header><strong>HeySmart TV</strong><span>LAB · экспериментальный экран</span><button id="exit-msx" hidden>В MSX</button><button id="reload">Обновить</button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · OK Выбрать · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar"><span id="player-title"></span><button id="back">Каналы / OK</button></div></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js"></script></body></html>';
 export const webTvCss = 'html,body{margin:0;height:100%;overflow:hidden;background:#090e17;color:#eaf1ff;font:20px Arial,sans-serif;font-size:clamp(15px,1.55vw,26px)}*{box-sizing:border-box}[hidden]{display:none!important}header{height:9vh;padding:0 4vw;display:flex;align-items:center;gap:2vw;border-bottom:1px solid #25334a}header strong{font-size:1.3em}header span{color:#91a6bf;flex:1}button,input{font:inherit;padding:.65em 1em;border:1px solid #536c85;border-radius:9px;background:#152235;color:white}button:focus,input:focus{outline:3px solid #55e6ca}#login{display:flex;height:80vh;align-items:center;justify-content:center}#login form{display:grid;gap:1em;width:min(85vw,500px)}#browser{padding:2vh 4vw}.heading{display:flex;align-items:center;justify-content:space-between;height:7vh}.heading h1{font-size:1.35em;margin:0}.heading span{color:#91a6bf}.columns{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);height:72vh;gap:1.5vw}#list{position:relative;overflow:hidden}#rows{position:absolute;inset:0}.channel{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;padding:.55vh .7vw;gap:.7vw;background:#152235;border:2px solid #090e17;border-radius:10px;will-change:transform;overflow:hidden}.channel.active{background:#254456;border-color:#55e6ca;box-shadow:inset 0 0 0 1px #55e6ca}.number{width:2.8em;color:#91a6bf;font-size:.78em;text-align:center}.logo{width:3.2em;height:2em;object-fit:contain}.label{flex:1;min-width:0}.name,.sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.name{font-weight:bold}.sub{font-size:.76em;color:#a7b8cb;margin-top:.2em}.track{height:3px;background:#344554;margin-top:.3em}.progress{height:100%;background:#55e6ca}#guide{overflow:hidden;background:#101c2c;padding:1.5vw;border-radius:12px}.guide-title{margin:0 0 .5em;font-size:1.5em}.accent{color:#55e6ca;font-size:.8em}.programme-title{margin:.5em 0}.description{font-size:.86em;line-height:1.45;color:#d6e0ee}.muted,.upcoming{color:#9fb1c9}.upcoming{padding:.4em 0;border-top:1px solid #25334a;font-size:.8em}footer{color:#91a6bf;padding-top:1vh;font-size:.7em}#player{position:fixed;inset:0;background:#000}video{width:100%;height:100%;object-fit:contain}.playerbar{position:absolute;bottom:0;left:0;right:0;padding:1em;display:flex;justify-content:space-between;background:#101c2cbb}#status{position:fixed;bottom:1vh;left:4vw;color:#ffd38a;pointer-events:none;z-index:5}';

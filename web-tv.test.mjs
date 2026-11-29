@@ -79,5 +79,7 @@ test('standalone catalog and playback require session and never publish other pr
   assert.equal((await catalog()).groups[0].channels[0].name,'Beta');
   const native=await(await request('/msx/tv.json',{headers})).json();
   assert.equal(native.headline,'Телевидение · A');
-  assert.doesNotMatch(JSON.stringify(native),/web-tv/);
+  assert.equal(native.items.find(item=>item.id==='web-tv-lab').action,'link:https://example.test/msx/web-tv?from=msx');
+  assert.ok(native.items.some(item=>item.id.startsWith('group-')));
+  assert.doesNotMatch(JSON.stringify(native.items.filter(item=>item.id!=='web-tv-lab')),/web-tv/);
 });
