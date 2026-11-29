@@ -146,7 +146,8 @@ try {
   await page.keyboard.press('ArrowUp');
   assert.equal(await page.locator('#search-open').evaluate(el=>document.activeElement===el),true);
   await page.keyboard.press('ArrowRight');
-  assert.equal(await page.locator('#reload').evaluate(el=>document.activeElement===el),true);
+  assert.equal(await page.locator('#reload').count(),0);
+  assert.equal(await page.locator('#search-open').evaluate(el=>document.activeElement===el),true);
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.locator('#browser').evaluate(el=>el.classList.contains('header-focused')),false);
   await page.keyboard.press('ArrowUp');
