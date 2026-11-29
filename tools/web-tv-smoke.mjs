@@ -45,6 +45,10 @@ try {
   assert.match(await page.locator('#guide').innerText(),new RegExp('Detailed guide for channel '+stopped));
   await page.keyboard.press('Enter');
   await page.locator('#player').waitFor({state:'visible'});
+  assert.equal(await page.locator('#video').evaluate(el=>getComputedStyle(el).objectFit),'fill');
+  const bounds=await page.locator('#video').boundingBox();
+  assert.equal(bounds.width,1280);
+  assert.equal(bounds.height,720);
   assert.equal(played,channels[stopped-1].id);
   await page.keyboard.press('Enter');
   await page.locator('#browser').waitFor({state:'visible'});
