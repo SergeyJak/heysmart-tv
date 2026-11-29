@@ -152,11 +152,13 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(normal.data.properties['control:action'], options[1].properties['control:action']);
   const liveChannel = group.data.items[0];
   const panelPath = rememberPath.replace('/remember/', '/player/');
-  assert.equal(liveChannel.properties['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content]');
+  assert.equal(liveChannel.properties['control:action'], normal.data.properties['control:action']);
   assert.equal(remembered.data.playerLabel,'Cinema');
   const channelsPath = panelPath + '?view=channels';
   assert.equal(remembered.data.properties['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content:user:https://example.test' + channelsPath + ']');
   assert.equal(remembered.data.properties['trigger:back'], remembered.data.properties['control:action']);
+  assert.equal(normal.data.properties['control:action'], remembered.data.properties['control:action']);
+  assert.equal(normal.data.properties['trigger:back'], remembered.data.properties['control:action']);
   assert.equal((await fetch(base+channelsPath)).status,401);
   const playerChannels = await (await fetch(base+channelsPath,{headers:{Cookie:cookie}})).json();
   assert.equal(playerChannels.type,'list');
@@ -321,7 +323,7 @@ test('single column, focused guide, progress and name search', () => {
   const second={name:'Первый канал',group:'Общие',url:'https://example.test/two.m3u8'};
   const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
-  assert.equal(page.template.area,'0,0,6,1');
+  assert.equal(page.template.area,'0,0,6,3');
   assert.equal(channelPage(Array(1024).fill(channel)).template.area,'0,0,6,1');
   const longList = channelPage(Array(5000).fill(channel));
   assert.equal(longList.template.area,'0,0,6,5');
@@ -332,8 +334,8 @@ test('single column, focused guide, progress and name search', () => {
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
   assert.equal(page.items[0].live.type,'schedule');
-  assert.equal(page.items[0].selection.action,'delay:channel-guide:0.15:data');
-  assert.match(page.items[0].selection.data.actions[0].data.text,/Следующий фильм/);
+  assert.equal(page.items[0].selection.action,'delay:channel-guide:0.25:update:content:overlay:guide');
+  assert.match(page.items[0].selection.data.text,/Следующий фильм/);
   const long = channelPage(Array(10).fill(channel),'Кино','https://example.test');
   assert.equal(long.ready.action,'trigger:foreground:shot:[player:stop|back]');
   assert.doesNotMatch(JSON.stringify(long),/interaction:load|heysmart-channel-focus/);
@@ -346,10 +348,10 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.items[0].options.items[1].action,'video:'+channel.url);
   assert.equal(page.items[0].properties['trigger:load'],'[delay:iptv-background:cancel|player:hide|trigger:background:delay:iptv-background:0.2:quiet]');
   const controls = page.items[0].properties;
-  assert.equal(controls['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content]');
+  assert.equal(controls['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content:user:https://example.test/msx/player/'+channelId(channel)+'?view=channels]');
   assert.equal(controls['trigger:back'], controls['control:action']);
   assert.equal(controls['trigger:player'],
-    '[delay:iptv-background:cancel|trigger:background:none|trigger:foreground:shot:player:content|player:content:user:https://example.test/msx/player/' + channelId(channel) + ']');
+    '[delay:iptv-background:cancel|trigger:background:none|trigger:foreground:shot:player:content:user:https://example.test/msx/player/' + channelId(channel) + '?view=channels|player:content:user:https://example.test/msx/player/' + channelId(channel) + ']');
   assert.equal(controls['control:type'], 'extended');
   assert.equal(controls['progress:display'], false);
   for (const button of ['content','restart','prev','rewind','play_pause','forward','next','speed','eject']) {
