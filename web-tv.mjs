@@ -49,7 +49,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   'use strict';
   var $ = function(id) { return document.getElementById(id); };
   var list = $('list'), layer = $('rows'), guide = $('guide'), video = $('video');
-  var lastOffset=-1; var groups = [], entries = [], scroll, groupIndex = 0, mode = 'groups', selected = 0, slots = [], rowHeight = 1, visible = 8, lastGuide = '', lastKey = 0, held = 0, raf = 0, playSerial = 0;
+  var lastOffset=-1; var groups = [], entries = [], scroll, groupIndex = 0, mode = 'loading', selected = 0, slots = [], rowHeight = 1, visible = 8, lastGuide = '', lastKey = 0, held = 0, raf = 0, playSerial = 0;
   var recent=[], sortMode='recent';
   var headerIndex=-1, searchOrigin=null, searchResults=false, query='', language='ru', keyRow=0, keyCol=0, resultFocus=-1, matches=[], keyboardRows=[];
   var barTimer = 0, playing = null, infoOpen = false, favoritePending = false, infoSerial = 0;
@@ -58,7 +58,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   var status = function(message) { $('status').textContent = message || ''; };
   var api = function(path, options) {
     return fetch(path, options).then(function(r) {
-      if (!r.ok) throw new Error(r.status === 401 ? 'Войдите в профиль' : 'Ошибка сервера: ' + r.status);
+      if (!r.ok) {var error=new Error(r.status === 401 ? 'Войдите в профиль' : 'Ошибка сервера: ' + r.status);error.status=r.status;throw error;}
       return r.json();
     });
   };
@@ -70,6 +70,10 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     paintSort();
     $('browser').className = next==='groups'?'category-mode':'channel-mode';
     $('login').hidden = next !== 'login';
+    $('loading').hidden=next!=='loading'&&next!=='load-error';
+    $('loading-message').textContent=next==='load-error'?'Не удалось загрузить телевидение':'Загрузка телевидения…';
+    $('loading-retry').hidden=next!=='load-error';
+    $('search-open').hidden=next==='loading'||next==='load-error'||next==='login';
     $('browser').hidden = next !== 'groups' && next !== 'channels';
     $('player').hidden = next !== 'player';
   }
@@ -161,9 +165,13 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     raf=requestAnimationFrame(loop);
   }
   function load() {
-    status('Загрузка…');
-    api('/msx/web-tv/catalog').then(function(data){groups=data.groups;recent=Array.isArray(data.recent)?data.recent.slice():[];searchResults=false;searchOrigin=null;showList('groups',0);status('');}).catch(function(e){showMode('login');status(e.message);});
+    showMode('loading');status('');
+    api('/msx/web-tv/catalog').then(function(data){groups=data.groups;recent=Array.isArray(data.recent)?data.recent.slice():[];searchResults=false;searchOrigin=null;showList('groups',0);status('');}).catch(function(e){
+      if(e.status===401){showMode('login');status('');}
+      else {showMode('load-error');status(e.message);}
+    });
   }
+  $('loading-retry').addEventListener('click',load);
   $('login-form').addEventListener('submit',function(e){
     e.preventDefault();status('Вход…');
     api('/msx/access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value})}).then(function(data){
@@ -341,6 +349,12 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   video.addEventListener('error',function(){if(mode==='player'){showPlayerBar();status('Этот браузер не смог воспроизвести поток. Используйте нативный MSX.');}});
   document.addEventListener('keydown',function(e){
     var code=e.keyCode||e.which, key=e.key;
+    if(mode==='loading'||mode==='load-error'){
+      if(key==='Escape'||key==='BrowserBack'||key==='Backspace'||code===10009||code===461){e.preventDefault();if(!e.repeat)back();}
+      else if(key==='Enter'||code===13){e.preventDefault();if(!e.repeat&&mode==='load-error')load();}
+      else if(code>=37&&code<=40||/^Arrow/.test(key||''))e.preventDefault();
+      return;
+    }
     if(mode==='login'){
       if(launchedFromMsx && (key==='Escape'||key==='BrowserBack'||code===10009||code===461)){e.preventDefault();if(!e.repeat)returnToMsx();}
       return;
@@ -374,13 +388,13 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   window.addEventListener('blur',stopHold);
   document.addEventListener('visibilitychange',function(){if(document.hidden)stopHold();});
   window.addEventListener('resize',function(){measure();if(scroll&&(mode==='groups'||mode==='channels'))render(scroll.frame(performance.now()));});
-  buildSlots();showMode('login');load();raf=requestAnimationFrame(loop);
+  buildSlots();load();raf=requestAnimationFrame(loop);
 }
 
 export function webTvClientScript() {
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0810"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="login"><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0810"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0901"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0901"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -398,6 +412,8 @@ header button{margin-left:1vw}
 #search-open:focus{background:${theme.accentSurface};border-color:${theme.accent};outline:2px solid ${theme.accent}}
 button,input{font:inherit;font-size:.8em;padding:.55em .9em;border:1px solid ${theme.track};border-radius:10px;background:${theme.utility};color:white}
 button:focus,input:focus{outline:2px solid ${theme.accent}}
+#loading{display:flex;height:80vh;align-items:center;justify-content:center;text-align:center;color:${theme.muted}}
+#loading-message{font-size:1.1em}
 #login{display:flex;height:80vh;align-items:center;justify-content:center}
 #login form{display:block;width:85vw;max-width:500px}
 #login form input,#login form button{display:block;width:100%;margin-top:1em}

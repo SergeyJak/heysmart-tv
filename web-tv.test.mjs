@@ -62,6 +62,9 @@ test('standalone catalog and playback require session and never publish other pr
   const html=await shell.text();
   assert.match(html,/MIDNIGHT · LIVE TV/);
   assert.match(html,/<title>HeySmart TV<\/title>/);
+  assert.match(html,/<main id="login" hidden>/);
+  assert.match(html,/<main id="loading" role="status">/);
+  assert.match(html,/<button id="loading-retry" hidden>/);
   assert.equal((await request('/msx/web-tv/client.js')).status,200);
   assert.equal((await request('/msx/web-tv/catalog')).status,401);
   const login=async code=>({Cookie:(await request('/msx/access',{method:'POST',body:JSON.stringify({code})})).headers.get('set-cookie').split(';')[0]});
