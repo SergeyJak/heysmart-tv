@@ -135,6 +135,16 @@ function channelCount(count) {
   const form = {one:'канал', few:'канала', many:'каналов'};
   return count + ' ' + (form[channelForms.select(count)] || 'каналов');
 }
+function channelLogo(channel, guide) {
+  if (channel.logo) return channel.logo;
+  const items = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) ? guide[channel.tvgId] : null;
+  const icon = Array.isArray(items) ? items.find(p=>typeof p?.icon==='string')?.icon : null;
+  if (!icon || /[{}|]/.test(icon)) return undefined;
+  try {
+    const u = new URL(icon);
+    if (u.protocol==='https:' && !u.username && !u.password && !u.search && !u.hash) return u.href;
+  } catch { /* malformed EPG icon */ }
+}
 export function guidePreview(channel, guide, now = Date.now()) {
   const programmes = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) && Array.isArray(guide[channel.tvgId]) ? guide[channel.tvgId] : [];
   const entries = programmes.filter(p=>validProgramme(p) && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
@@ -325,6 +335,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const programme = currentProgram(extras?.guide, c.tvgId, now);
       const starred = extras?.state.favorites.includes(id);
       const preview = guidePreview(c, extras?.guide, now);
+      const logo = channelLogo(c, extras?.guide);
       // Debounce expensive EPG redraws while the remote repeats; keep native focus responsive.
       const selection = {important:true, action: 'delay:channel-guide:0.35:update:content:overlay:guide', data: preview};
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + (c.number ? c.number + ' · ' : '') + safeText(c.name),
@@ -332,7 +343,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
         truncation:'headline|text',
         selection,
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
-        ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
+        ...(logo ? { image: logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
         ...channelPlayback(c, base),
         ...(extras && base ? {action:'execute:user:' + base + '/msx/remember/' + id + '?from=list'} : {}),
         ...(extras && base ? { options: { items: [
