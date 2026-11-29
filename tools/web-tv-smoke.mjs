@@ -25,10 +25,29 @@ try {
   await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
   await page.goto(base+'/msx/web-tv');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  const assertLayout=async(expected)=>{
+    const layout=await page.evaluate(()=>{
+      const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};
+      const active=document.querySelector('.channel.active');
+      return {list:rect(document.querySelector('#list')),layer:rect(document.querySelector('#rows')),row:rect(active),label:rect(active.querySelector('.name')),guide:rect(document.querySelector('#guide')),name:active.querySelector('.name').textContent};
+    });
+    assert.ok(layout.list.w>300,JSON.stringify(layout));
+    assert.ok(Math.abs(layout.layer.w-layout.list.w)<2,JSON.stringify(layout));
+    assert.ok(Math.abs(layout.row.w-layout.list.w)<2,JSON.stringify(layout));
+    assert.ok(layout.label.w>180 && layout.row.h>35,JSON.stringify(layout));
+    assert.ok(layout.guide.x>=layout.list.right && layout.guide.right<= (await page.viewportSize()).width,JSON.stringify(layout));
+    assert.equal(layout.name,expected);
+  };
+  for(const size of [{width:1920,height:1080},{width:960,height:540},{width:1280,height:720}]){
+    await page.setViewportSize(size);
+    await page.waitForTimeout(100);
+    await assertLayout('Cinema');
+  }
   await page.keyboard.press('Enter');
   await page.locator('#heading').filter({hasText:'Cinema'}).waitFor();
   const current=async()=>Number((await page.locator('#counter').innerText()).split(' / ')[0]);
   assert.equal(await current(),1);
+  await assertLayout('Channel 1');
   assert.equal(await page.locator('.channel').count(),12);
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(100);
@@ -43,6 +62,7 @@ try {
   assert.equal(await current(),stopped,'release must stop selection');
   assert.equal(await page.locator('.channel').count(),12);
   assert.match(await page.locator('#guide').innerText(),new RegExp('Detailed guide for channel '+stopped));
+  await assertLayout('Channel '+stopped);
   await page.keyboard.press('Enter');
   await page.locator('#player').waitFor({state:'visible'});
   assert.equal(await page.locator('#video').evaluate(el=>getComputedStyle(el).objectFit),'fill');

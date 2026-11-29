@@ -83,3 +83,12 @@ test('standalone catalog and playback require session and never publish other pr
   assert.ok(native.items.some(item=>item.id.startsWith('group-')));
   assert.doesNotMatch(JSON.stringify(native.items.filter(item=>item.id!=='web-tv-lab')),/web-tv/);
 });
+
+test('legacy TV geometry uses explicit dimensions without modern inset or grid sizing',async()=>{
+  const {webTvCss}=await import('./web-tv.mjs');
+  assert.doesNotMatch(webTvCss,/(?:^|[;{])inset:|grid-template-columns:|display:grid|(?:^|[;{])gap:/);
+  assert.match(webTvCss,/#rows\{[^}]*width:100%;height:100%/);
+  assert.match(webTvCss,/\.channel\{[^}]*width:100%/);
+  assert.match(webTvCss,/#list\{[^}]*width:46%;height:100%/);
+  assert.match(webTvCss,/#player\{[^}]*width:100%;height:100%/);
+});
