@@ -5,7 +5,10 @@ export const midnight = Object.freeze({
   key:'#202C3A', utility:'#18232F', accent:'#55E6CA',
   accentSurface:'#16453F', violet:'#252039', muted:'#A8B7CA', track:'#344554'
 });
-export const backdrop = base => base ? {background:base+'/msx/art/midnight.png?v=1',transparent:2} : {};
+export const backdrop = (base, showVideo = false) => base ? {
+  background: base + '/msx/art/midnight.png?v=1',
+  transparent: showVideo ? 2 : 0
+} : {};
 export const effectsAction = '[settings:rounded_style:1|settings:animate:2|settings:visual_execution:1|success:Плавные эффекты включены]';
 export const noEffectsAction = '[settings:animate:0|settings:visual_execution:0|success:Анимация отключена]';
 // Genre covers share a horizon, a light source and a dark foreground for the native title.

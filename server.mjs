@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
 import { midnight as theme, backdrop, backgroundPng, playbackShadePng, heroArt, effectsAction, noEffectsAction, tone, genreArt } from './theme.mjs';
 
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
 const SESSION_AGE = 180 * 24 * 60 * 60;
@@ -35,7 +35,7 @@ export function home(base, filmixAction, recent = []) {
     action: 'execute:user:' + base + '/msx/remember/' + channelId(channel)
   }));
   return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
-    ...backdrop(base), cache: false,
+    ...browseScreen(base), cache: false,
     pages: [{ items: [
       card('tv', '0,0,7,4', 'Телевидение', '#112A32', 'content:user:' + base + '/msx/tv.json',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
@@ -86,7 +86,8 @@ export function parseM3u(text) {
 }
 
 const safeText = value => value.replace(/[{}]/g, '').slice(0, 120);
-const dark = backdrop;
+// MSX's quiet action stops playback without opening the native player controls.
+const browseScreen = base => ({...backdrop(base), ready: {action: 'quiet'}});
 const groupPriority = ['кино','познавательные','новости','развлекательные','спорт','детские','музыка'];
 const groupRank = name => { const i = groupPriority.indexOf(name.toLowerCase()); return i < 0 ? (/взросл|adult|18\+/i.test(name) ? 100 : 50) : i; };
 function hashId(parts) {
@@ -230,7 +231,7 @@ export function nativeSearchPage(base, channels, state, extras = {state:{favorit
     items.push(({...label('page-count','11,7,3,1',String(Math.floor(offset/SEARCH_UI_PAGE)+1)+' / '+Math.ceil(resultCount/SEARCH_UI_PAGE),''),centration:'text',alignment:'center'}));
     items.push(button('next','14,7,2,1','Далее',keyAction('next'),{enable:offset<maxOffset}));
   }
-  return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...backdrop(base),pages:[{items}]};
+  return {type:'pages',flag:'heysmart-native-search',refocus:1,compress:true,cache:false,reuse:false,headline:'Поиск каналов',caption:'OK — выбрать · MENU — избранное',...browseScreen(base),pages:[{items}]};
 }
 // Suppress the native transport controls when MSX opens the live channel card.
 const liveControls = Object.fromEntries(
@@ -244,19 +245,23 @@ function channelPlayback(channel, base, fromList = false) {
   const playerUrl = base + '/msx/player/' + channelId(channel);
   const channelsAction = fromList ? 'player:content' : 'player:content:user:' + playerUrl + '?view=channels';
   const programmeCard = 'player:content:user:' + playerUrl;
+  // MSX can emit background before the Back action opens the list.
+  const cancelBackgroundStop = 'delay:iptv-background:cancel';
+  const keepPlaying = cancelBackgroundStop + '|trigger:background:none';
+  const openChannels = '[' + keepPlaying + '|' + channelsAction + ']';
   return {
     ...playback,
     properties: {
       ...liveControls,
-      'trigger:load': 'player:hide',
+      'trigger:load': '[' + cancelBackgroundStop + '|player:hide|trigger:background:delay:iptv-background:0.2:quiet]',
       // Back from player content returns to the foreground before the next action.
-      'trigger:player': '[trigger:foreground:shot:' + channelsAction + '|' + programmeCard + ']',
-      'trigger:back': channelsAction,
+      'trigger:player': '[' + keepPlaying + '|trigger:foreground:shot:' + channelsAction + '|' + programmeCard + ']',
+      'trigger:back': openChannels,
       'control:type': 'extended',
       'progress:display': false,
       'control:return': 'silent',
       'control:transparent': true,
-      'control:action': channelsAction
+      'control:action': openChannels
     }
   };
 }
@@ -292,7 +297,7 @@ function livePanel(channel, programme, starred, playerUrl) {
 }
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
-  return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...dark(base),
+  return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...backdrop(base, true),
     // The native player hides its content on Back. Continue to the catalog when the list closes.
     ...(base ? {ready: {action: 'trigger:foreground:shot:[player:stop|back]'}} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
@@ -339,12 +344,12 @@ export function catalog(channels, profile, base, logout = false, extras) {
   }
   if (extras && base) items.unshift({id:'search',headline:'Поиск каналов',text:tone('По названию канала'),layout:'0,0,4,1',centration:'text',color:theme.accentSurface,action:'[settings:rounded_style:1|content:user:' + base + '/msx/search/ui]'});
   if (logout && base) items.push({ id: 'logout', headline: 'Сменить профиль', layout:'0,0,4,1', centration:'text', color: theme.utility, action: 'execute:user:' + base + '/msx/logout' });
-  return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channelCount(channels.length), ...dark(base),
+  return { type: 'list', headline: 'Телевидение · ' + safeText(profile), cache: false, extension: channelCount(channels.length), ...browseScreen(base),
     template: { type: 'default', layout: '0,0,4,2', round: true, enumerate: false },
     items };
 }
 function accessPage(base, enabled) {
-  return { type: 'pages', headline: 'Телевидение', cache: false, ...dark(base), pages: [{ items: [
+  return { type: 'pages', headline: 'Телевидение', cache: false, ...browseScreen(base), pages: [{ items: [
     card('setup', '0,0,12,5', enabled ? 'Войти в семейный профиль' : 'IPTV пока не подключён', theme.surface,
       enabled ? 'execute:code:user:' + base + '/msx/access' : 'info:Настройте профиль на сервере',
       { image:base+'/msx/art/tv.svg?v=8',imageFiller:'cover',imageOverlay:1,titleFooter:enabled?'Введите 12-значный код доступа':'Настройте семейный профиль на сервере',focus:true, ...(enabled ? { data: { headline: 'Код доступа IPTV', placeholder: '12 цифр', secret: true, clear: true } } : {}) })

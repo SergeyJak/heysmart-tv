@@ -43,9 +43,14 @@ test('HTTP routes and safe unconfigured default', async t => {
   }
   const launcher = await (await fetch(base + '/msx/home.json')).json();
   assert.equal(launcher.headline, 'HeySmart TV');
+  assert.equal(launcher.transparent, 0);
+  assert.equal(launcher.ready.action, 'quiet');
   const tv = await fetch(base + '/msx/tv.json');
   assert.equal(tv.headers.get('cache-control'), 'no-store');
-  assert.equal((await tv.json()).pages[0].items[0].id, 'setup');
+  const access = await tv.json();
+  assert.equal(access.pages[0].items[0].id, 'setup');
+  assert.equal(access.transparent, 0);
+  assert.equal(access.ready.action, 'quiet');
   assert.equal((await fetch(base + '/msx/art/tv.svg')).headers.get('content-type'), 'image/svg+xml');
   const playbackShade = await fetch(base + '/msx/art/live-shade.png');
   assert.equal(playbackShade.headers.get('content-type'), 'image/png');
@@ -125,6 +130,9 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(content.items.find(x=>x.id.startsWith('group-')).data.items[0].image,'https://images.example.test/logo.png');
   assert.equal(content.items.find(x=>x.id.startsWith('group-')).data.items[0].action,'video:https://example.test/private/live.m3u8');
   const group = content.items.find(x=>x.id.startsWith('group-'));
+  assert.equal(content.transparent, 0);
+  assert.equal(content.ready.action, 'quiet');
+  assert.equal(group.data.transparent, 2);
   const options = group.data.items[0].options.items;
   const favoritePath = new URL(options[0].action.replace('execute:user:','')).pathname;
   const rememberPath = new URL(options[1].action.replace('execute:user:','')).pathname;
@@ -135,10 +143,10 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(remembered.action,group.data.items[0].action);
   const liveChannel = group.data.items[0];
   const panelPath = rememberPath.replace('/remember/', '/player/');
-  assert.equal(liveChannel.properties['control:action'], 'player:content');
+  assert.equal(liveChannel.properties['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content]');
   assert.equal(remembered.data.playerLabel,'Cinema');
   const channelsPath = panelPath + '?view=channels';
-  assert.equal(remembered.data.properties['control:action'], 'player:content:user:https://example.test' + channelsPath);
+  assert.equal(remembered.data.properties['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content:user:https://example.test' + channelsPath + ']');
   assert.equal(remembered.data.properties['trigger:back'], remembered.data.properties['control:action']);
   assert.equal((await fetch(base+channelsPath)).status,401);
   const playerChannels = await (await fetch(base+channelsPath,{headers:{Cookie:cookie}})).json();
@@ -311,12 +319,12 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.overlay.items[0].image,undefined);
   assert.equal(page.overlay.items[0].color,'#101923');
   assert.equal(page.items[0].action,'video:'+channel.url);
-  assert.equal(page.items[0].properties['trigger:load'],'player:hide');
+  assert.equal(page.items[0].properties['trigger:load'],'[delay:iptv-background:cancel|player:hide|trigger:background:delay:iptv-background:0.2:quiet]');
   const controls = page.items[0].properties;
-  assert.equal(controls['control:action'], 'player:content');
-  assert.equal(controls['trigger:back'], 'player:content');
+  assert.equal(controls['control:action'], '[delay:iptv-background:cancel|trigger:background:none|player:content]');
+  assert.equal(controls['trigger:back'], controls['control:action']);
   assert.equal(controls['trigger:player'],
-    '[trigger:foreground:shot:player:content|player:content:user:https://example.test/msx/player/' + channelId(channel) + ']');
+    '[delay:iptv-background:cancel|trigger:background:none|trigger:foreground:shot:player:content|player:content:user:https://example.test/msx/player/' + channelId(channel) + ']');
   assert.equal(controls['control:type'], 'extended');
   assert.equal(controls['progress:display'], false);
   for (const button of ['content','restart','prev','rewind','play_pause','forward','next','speed','eject']) {
@@ -397,6 +405,8 @@ test('search layout has no overlaps in all keyboard and result states', () => {
   for(const mode of ['ru','en','num']) for(const query of ['','cin','none']) for(const recent of [[],['cin','news']]){
     const page=nativeSearchPage(base,channels,{...newSearchState(),mode,query,recent});
     assert.equal(page.background,base+'/msx/art/midnight.png?v=1');
+    assert.equal(page.transparent,0);
+    assert.equal(page.ready.action,'quiet');
     const layouts=page.pages[0].items.map(i=>i.layout.split(',').map(Number));
     for(let i=0;i<layouts.length;i++){
       const [x,y,w,h]=layouts[i];
