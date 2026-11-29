@@ -50,13 +50,14 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   var $ = function(id) { return document.getElementById(id); };
   var list = $('list'), layer = $('rows'), guide = $('guide'), video = $('video');
   var lastOffset=-1; var groups = [], entries = [], scroll, groupIndex = 0, mode = 'loading', selected = 0, slots = [], rowHeight = 1, visible = 8, lastGuide = '', lastKey = 0, held = 0, raf = 0, playSerial = 0;
-  var recent=[], sortMode='recent';
+  var recent=[], sortMode='recent', loginIndex=0, loginBusy=false;
   var headerIndex=-1, searchOrigin=null, searchResults=false, query='', language='ru', keyRow=0, keyCol=0, resultFocus=-1, matches=[], keyboardRows=[];
   var barTimer = 0, playing = null, infoOpen = false, favoritePending = false, infoSerial = 0;
   function showPlayerBar() { if(infoOpen)return; clearTimeout(barTimer); $('playerbar').hidden=false; barTimer=setTimeout(function(){if(mode==='player')$('playerbar').hidden=true;},4000); }
   var launchedFromMsx = /(?:^|[?&])from=msx(?:&|$)/.test(location.search);
   var status = function(message) { $('status').textContent = message || ''; };
   var api = function(path, options) {
+    options=options||{};options.credentials='same-origin';
     return fetch(path, options).then(function(r) {
       if (!r.ok) {var error=new Error(r.status === 401 ? 'Войдите в профиль' : 'Ошибка сервера: ' + r.status);error.status=r.status;throw error;}
       return r.json();
@@ -76,6 +77,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     $('search-open').hidden=next==='loading'||next==='load-error'||next==='login';
     $('browser').hidden = next !== 'groups' && next !== 'channels';
     $('player').hidden = next !== 'player';
+    if(next==='login'){loginIndex=0;focusLogin(0);}
   }
   function channelEntries(){return sortWebChannels(searchResults?matches:(groups[groupIndex]||{channels:[]}).channels,sortMode,recent);}
   function showList(next, index, selectedId) {
@@ -164,21 +166,42 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     }
     raf=requestAnimationFrame(loop);
   }
-  function load() {
+  function load(afterLogin) {
     showMode('loading');status('');
     api('/msx/web-tv/catalog').then(function(data){groups=data.groups;recent=Array.isArray(data.recent)?data.recent.slice():[];searchResults=false;searchOrigin=null;showList('groups',0);status('');}).catch(function(e){
-      if(e.status===401){showMode('login');status('');}
+      if(e.status===401){showMode('login');status(afterLogin===true?'Не удалось сохранить сессию. Проверьте настройки cookies в MSX.':'');}
       else {showMode('load-error');status(e.message);}
     });
   }
   $('loading-retry').addEventListener('click',load);
-  $('login-form').addEventListener('submit',function(e){
-    e.preventDefault();status('Вход…');
+  function loginKeys(){return $('login-keys').querySelectorAll('button');}
+  function focusLogin(index){
+    loginIndex=Math.max(0,Math.min(11,index));
+    var keys=loginKeys();
+    for(var i=0;i<keys.length;i++)keys[i].classList.toggle('key-active',i===loginIndex);
+    keys[loginIndex].focus();
+  }
+  function loginInput(value){
+    if(loginBusy)return;
+    var field=$('code');
+    if(value==='delete')field.value=field.value.slice(0,-1);
+    else if(value==='submit'){submitLogin();return;}
+    else if(field.value.length<12)field.value+=value;
+    if(value!=='delete'&&field.value.length===12)focusLogin(11);
+  }
+  function submitLogin(){
+    if(loginBusy||mode!=='login')return;
+    if(!/^[0-9]{12}$/.test($('code').value)){status('Введите все 12 цифр кода');return;}
+    loginBusy=true;status('Вход…');
     api('/msx/access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value})}).then(function(data){
       if(data.response.status!==200)throw new Error(data.response.message||'Ошибка входа');
-      $('code').value='';load();
-    }).catch(function(e){status(e.message);});
+      loginBusy=false;$('code').value='';load(true);
+    }).catch(function(e){loginBusy=false;status(e.message);focusLogin(11);});
+  }
+  Array.prototype.forEach.call(loginKeys(),function(button,i){
+    button.addEventListener('click',function(){focusLogin(i);loginInput(button.getAttribute('data-login-key'));});
   });
+  $('login-form').addEventListener('submit',function(e){e.preventDefault();submitLogin();});
   function headerButtons(){return (mode==='channels'?['sort-recent','sort-alpha','sort-number','search-open']:['search-open']).map($);}
   function leaveHeader(){headerIndex=-1;$('browser').classList.remove('header-focused');if(document.activeElement&&['sort-recent','sort-alpha','sort-number','search-open'].indexOf(document.activeElement.id)!==-1)document.activeElement.blur();}
   function paintSort(){['recent','alpha','number'].forEach(function(value){$('sort-'+value).setAttribute('aria-pressed',String(sortMode===value));});}
@@ -356,7 +379,20 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       return;
     }
     if(mode==='login'){
-      if(launchedFromMsx && (key==='Escape'||key==='BrowserBack'||code===10009||code===461)){e.preventDefault();if(!e.repeat)returnToMsx();}
+      if(key==='Escape'||key==='BrowserBack'||code===10009||code===461){e.preventDefault();if(!e.repeat&&launchedFromMsx)returnToMsx();return;}
+      if(key==='ArrowUp'||code===38||key==='ArrowDown'||code===40||key==='ArrowLeft'||code===37||key==='ArrowRight'||code===39){
+        e.preventDefault();if(e.repeat||loginBusy)return;
+        var row=Math.floor(loginIndex/3), col=loginIndex%3;
+        if(key==='ArrowUp'||code===38)row=Math.max(0,row-1);
+        else if(key==='ArrowDown'||code===40)row=Math.min(3,row+1);
+        else if(key==='ArrowLeft'||code===37)col=Math.max(0,col-1);
+        else col=Math.min(2,col+1);
+        focusLogin(row*3+col);return;
+      }
+      if(key==='Enter'||code===13){e.preventDefault();if(!e.repeat)loginInput(loginKeys()[loginIndex].getAttribute('data-login-key'));return;}
+      if(key==='Backspace'||code===8){e.preventDefault();if(!e.repeat)loginInput('delete');return;}
+      var digit=key&&/^[0-9]$/.test(key)?key:code>=48&&code<=57?String(code-48):code>=96&&code<=105?String(code-96):null;
+      if(digit!==null){e.preventDefault();if(!e.repeat)loginInput(digit);}
       return;
     }
     var isBack=key==='Escape'||key==='Backspace'||key==='BrowserBack'||code===10009||code===461;
@@ -394,7 +430,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
 export function webTvClientScript() {
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0901"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12-значный код"><button>Войти</button></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0901"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0902"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><button id="back">Каналы / OK</button></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0902"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -415,8 +451,14 @@ button:focus,input:focus{outline:2px solid ${theme.accent}}
 #loading{display:flex;height:80vh;align-items:center;justify-content:center;text-align:center;color:${theme.muted}}
 #loading-message{font-size:1.1em}
 #login{display:flex;height:80vh;align-items:center;justify-content:center}
-#login form{display:block;width:85vw;max-width:500px}
-#login form input,#login form button{display:block;width:100%;margin-top:1em}
+#login form{display:block;width:30vw;min-width:280px;text-align:center}
+#login h1{font-size:1.4em;margin:0 0 2vh;white-space:nowrap}
+#login form input{display:block;width:100%;height:7vh;text-align:center;margin:0 0 1.5vh;letter-spacing:.12em}
+#login-keys{font-size:0;text-align:center}
+#login-keys button{display:inline-block;width:31.3%;margin:.5vh 1%;height:8vh;font-size:1.6vw;vertical-align:middle;padding:0}
+#login-keys button.key-active{outline:2px solid ${theme.accent};background:${theme.accentSurface};color:#fff}
+#login-submit{color:${theme.accent}}
+.login-hint{color:${theme.muted};font-size:.65em;margin-top:2vh}
 #browser{padding:2vh 4vw}
 .heading{display:flex;align-items:center;justify-content:space-between;height:7vh}
 .heading h1{font-size:1.35em;margin:0;letter-spacing:-.025em;text-transform:capitalize}

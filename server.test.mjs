@@ -230,6 +230,10 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await invoke((await ui()).find(i=>i.id==='clear'))).data.action,'reload:content');
   assert.equal((await ui()).find(i=>i.id==='recent-0').headline,'cin');
   await stop(); base=await start();
+  const webAfterRestart=await fetch(base+'/msx/web-tv/catalog',{headers:{Cookie:cookie}});
+  assert.equal(webAfterRestart.status,200);
+  assert.equal((await webAfterRestart.json()).groups[0].channels[0].name,'Cinema');
+  assert.equal((await fetch(base+'/msx/web-tv/catalog')).status,401);
   assert.equal((await (await fetch(base+pluginPath)).json()).items.length,0);
   const get=async value=>(await fetch(base+'/msx/tv.json',{headers:value?{Cookie:value}:{}})).text();
   assert.ok((await get(cookie)).includes('/private/live.m3u8'));
