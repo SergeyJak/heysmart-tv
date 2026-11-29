@@ -134,9 +134,17 @@ test('remembered profile survives process restart and logout revokes it', async 
   const remembered = (await post(rememberPath,true)).data;
   assert.equal(remembered.action,group.data.items[0].action);
   const liveChannel = group.data.items[0];
-  const panelPath = new URL(liveChannel.properties['control:action'].slice('player:content:user:'.length)).pathname;
+  const panelPath = rememberPath.replace('/remember/', '/player/');
+  assert.equal(liveChannel.properties['control:action'], 'player:content');
   assert.equal(remembered.data.playerLabel,'Cinema');
-  assert.equal(remembered.data.properties['control:action'],'player:content:user:https://example.test'+panelPath);
+  const channelsPath = panelPath + '?view=channels';
+  assert.equal(remembered.data.properties['control:action'], 'player:content:user:https://example.test' + channelsPath);
+  assert.equal(remembered.data.properties['trigger:back'], remembered.data.properties['control:action']);
+  assert.equal((await fetch(base+channelsPath)).status,401);
+  const playerChannels = await (await fetch(base+channelsPath,{headers:{Cookie:cookie}})).json();
+  assert.equal(playerChannels.type,'list');
+  const focusedChannel = playerChannels.items.find(item=>item.focus);
+  assert.equal(focusedChannel.action, liveChannel.action);
   assert.equal((await fetch(base+panelPath)).status,401);
   assert.equal((await post(panelPath,false)).status,400);
   assert.equal((await fetch(base+'/msx/player/'+'0'.repeat(32),{headers:{Cookie:cookie}})).status,404);
@@ -303,8 +311,10 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.items[0].action,'video:'+channel.url);
   assert.equal(page.items[0].properties['trigger:load'],'player:hide');
   const controls = page.items[0].properties;
-  assert.equal(controls['control:action'], 'player:content:user:https://example.test/msx/player/' + channelId(channel));
-  assert.equal(controls['trigger:player'], controls['control:action']);
+  assert.equal(controls['control:action'], 'player:content');
+  assert.equal(controls['trigger:back'], 'player:content');
+  assert.equal(controls['trigger:player'],
+    '[trigger:foreground:shot:player:content|player:content:user:https://example.test/msx/player/' + channelId(channel) + ']');
   assert.equal(controls['control:type'], 'extended');
   assert.equal(controls['progress:display'], false);
   for (const button of ['content','restart','prev','rewind','play_pause','forward','next','speed','eject']) {
