@@ -10,7 +10,7 @@ import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
 import { channelScrollPlugin } from './channel-scroll.mjs';
 
-const VERSION = '0.7.11';
+const VERSION = '0.7.12';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -60,6 +60,8 @@ export function parseM3u(text) {
       const tvgId = attrs.get('tvg-id');
       if (tvgId) pending.tvgId = tvgId;
       const logo = attrs.get('tvg-logo');
+      const number = attrs.get('tvg-chno');
+      if (number && /^\d{1,6}$/.test(number)) pending.number = Number(number);
       if (logo) {
         try {
           const u = new URL(logo);
@@ -80,6 +82,7 @@ export function parseM3u(text) {
 }
 
 const safeText = value => value.replace(/[{}]/g, '').slice(0, 120);
+const safeDescription = value => typeof value === 'string' ? value.replace(/[{}]/g,'').replace(/\s+/g,' ').trim().slice(0,360) : '';
 // MSX's quiet action stops playback without opening the native player controls.
 const browseScreen = base => ({...backdrop(base), ready: {action: 'quiet'}});
 const groupPriority = ['кино','познавательные','новости','развлекательные','спорт','детские','музыка'];
@@ -135,7 +138,10 @@ function channelCount(count) {
 export function guidePreview(channel, guide, now = Date.now()) {
   const programmes = channel.tvgId && guide && Object.hasOwn(guide,channel.tvgId) && Array.isArray(guide[channel.tvgId]) ? guide[channel.tvgId] : [];
   const entries = programmes.filter(p=>validProgramme(p) && p.stop>now).sort((a,b)=>a.start-b.start).slice(0,5);
-  return {headline:safeText(channel.name),text:entries.length ? entries.map(p=> tone((p.start<=now?'В ЭФИРЕ  ':'ДАЛЕЕ  ')+clock.format(p.start)+' – '+clock.format(p.stop),p.start<=now?theme.accent:theme.muted)+'{br}'+safeText(p.title).slice(0,75)).join('{br}{br}') : 'Телепрограмма недоступна для этого канала.'};
+  const current = entries.find(p=>p.start<=now && now<p.stop);
+  const description = safeDescription(current?.description);
+  const text = entries.length ? entries.map(p=>tone((p.start<=now?'В ЭФИРЕ  ':'ДАЛЕЕ  ')+clock.format(p.start)+' – '+clock.format(p.stop),p.start<=now?theme.accent:theme.muted)+'{br}'+safeText(p.title)+(p===current && description ? '{br}'+description : '')).join('{br}{br}') : 'Телепрограмма недоступна для этого канала.';
+  return {headline:safeText(channel.name),text};
 }
 export function findChannels(channels, query) {
   const normalize = s => s.normalize('NFKC').toLowerCase().replace(/ё/g,'е').trim();
@@ -287,7 +293,7 @@ function livePanel(channel, programme, starred, playerUrl) {
     pages: [{items: [
       {id: 'programme', type: 'space', layout: '0,4,9,2', offset: '0,0.33,0,0',
         headline: '{str:#FFFFFF:' + (programme ? safeText(programme.title) : name) + '}',
-        text: programme ? status + '{br}' + tone(name) : status + '{br}' + tone('Нет данных телепрограммы'),
+        text: programme ? status + '{br}' + tone(name) + (safeDescription(programme.description) ? '{br}'+safeDescription(programme.description) : '') : status + '{br}' + tone('Нет данных телепрограммы'),
         truncation: 'headline|text', centration: 'text'},
       {id: 'favorite', type: 'default', layout: '9,5,3,1',
         round: true, color: starred ? theme.accentSurface : 'rgba(50,64,78,0.9)', centration: 'text', alignment: 'center',
@@ -299,18 +305,20 @@ function livePanel(channel, programme, starred, playerUrl) {
 
 function channelListReady(exitAction) {
   // Never load a web plugin into native playback/navigation.
-  return {action: '[settings:animate:2|trigger:foreground:shot:' + exitAction + ']'};
+  // MSX splits bracket actions on every literal pipe, including nested ones.
+  // Register the complete exit action separately rather than nesting it.
+  return {action:'data',data:{actions:[{action:'settings:animate:2'},{action:'trigger:foreground:shot:'+exitAction}]}};
 }
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
   // One row per native template group avoids visible three-row page jumps.
   // Only exceed one row if required by the MSX 1024-group limit.
   const rowsPerGroup = Math.max(1, Math.ceil(channels.length / 1024));
-  return { type: 'list', headline: safeText(headline), cache: false, reuse: false, preselect: false, preload: rowsPerGroup === 1 ? 'full' : 'none', extension: channelCount(channels.length), ...backdrop(base, true),
+  return { type: 'list', headline: safeText(headline), cache: false, reuse: false, preselect: false, preload: 'none', extension: channelCount(channels.length), ...backdrop(base, true),
     // The native player hides its content on Back. Continue to the catalog when the list closes.
     ...(base ? {ready: channelListReady('[player:stop|back]')} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
-    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,' + rowsPerGroup, enumerate:true, centration:'text', color: theme.surface, round: true },
+    template: { type: 'default', layout: '0,0,6,1', area:'0,0,6,' + rowsPerGroup, enumerate:false, centration:'text', color: theme.surface, round: true },
     items: channels.length ? channels.map((c, i) => {
       const id = channelId(c);
       const now = Date.now();
@@ -319,7 +327,7 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const preview = guidePreview(c, extras?.guide, now);
       // Debounce expensive EPG redraws while the remote repeats; keep native focus responsive.
       const selection = {important:true, action: 'delay:channel-guide:0.35:update:content:overlay:guide', data: preview};
-      return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
+      return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + (c.number ? c.number + ' · ' : '') + safeText(c.name),
         text: programme ? tone(clock.format(programme.start),theme.accent) + '  ' + safeText(programme.title) : safeText(c.group || 'Телепрограмма недоступна'),
         truncation:'headline|text',
         selection,
@@ -456,7 +464,12 @@ export function createServer(env = process.env) {
     saveState(profile, state);
     return !exists;
   };
-  const loadChannels = async profile => distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
+  const loadChannels = async profile => {
+    const channels = distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
+    const next = new Map();
+    for (const c of channels) { const n=(next.get(c.group)||0)+1; next.set(c.group,n); c.number ??= n; }
+    return channels;
+  };
   const loadExtras = async (profile, channels) => {
     let guide = {};
     if (typeof profile.epgIndex === 'string') {
