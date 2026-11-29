@@ -162,7 +162,7 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal((await fetch(base+channelsPath)).status,401);
   const playerChannels = await (await fetch(base+channelsPath,{headers:{Cookie:cookie}})).json();
   assert.equal(playerChannels.type,'list');
-  assert.equal(playerChannels.ready.action, '[settings:animate:2|trigger:foreground:shot:[player:stop|back|content:user:https://example.test/msx/tv.json]]');
+  assert.deepEqual(playerChannels.ready,{action:'data',data:{actions:[{action:'settings:animate:2'},{action:'trigger:foreground:shot:[player:stop|back|content:user:https://example.test/msx/tv.json]'}]}});
   const focusedChannel = playerChannels.items.find(item=>item.focus);
   assert.equal(focusedChannel.action, liveChannel.action);
   assert.equal((await fetch(base+panelPath)).status,401);
@@ -324,7 +324,7 @@ test('single column, focused guide, progress and name search', () => {
   const guide={abc:[{title:'Фильм сейчас',start:now-60000,stop:now+60000},{title:'Следующий фильм',start:now+60000,stop:now+120000}]};
   const page=channelPage([channel,second],'Кино','https://example.test',{guide,state:{favorites:[],recent:[]}});
   assert.equal(page.template.area,'0,0,6,1');
-  assert.equal(page.preload,'full');
+  assert.equal(page.preload,'none');
   assert.equal(page.preselect,false);
   assert.equal(channelPage(Array(1024).fill(channel),'Кино','https://example.test').template.area,'0,0,6,1');
   assert.equal(channelPage(Array(1024).fill(channel)).template.area,'0,0,6,1');
@@ -332,8 +332,8 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(longList.template.area,'0,0,6,5');
   assert.equal(longList.preload,'none');
   assert.equal(longList.items.length,5000);
-  assert.equal(page.template.enumerate,true);
-  assert.equal(page.ready.action, '[settings:animate:2|trigger:foreground:shot:[player:stop|back]]');
+  assert.equal(page.template.enumerate,false);
+  assert.deepEqual(page.ready,{action:'data',data:{actions:[{action:'settings:animate:2'},{action:'trigger:foreground:shot:[player:stop|back]'}]}});
   assert.equal(page.overlay.items[0].layout,'6,0,6,6');
   assert.match(page.items[0].text,/Фильм сейчас/);
   assert.ok(page.items[0].progress>0 && page.items[0].progress<1);
@@ -341,7 +341,7 @@ test('single column, focused guide, progress and name search', () => {
   assert.equal(page.items[0].selection.action,'delay:channel-guide:0.35:update:content:overlay:guide');
   assert.match(page.items[0].selection.data.text,/Следующий фильм/);
   const long = channelPage(Array(10).fill(channel),'Кино','https://example.test');
-  assert.equal(long.ready.action,'[settings:animate:2|trigger:foreground:shot:[player:stop|back]]');
+  assert.deepEqual(long.ready,page.ready);
   assert.doesNotMatch(JSON.stringify(long),/interaction:load|heysmart-channel-focus/);
   assert.equal(page.items[1].progress,-1);
   assert.equal(page.items[1].image,undefined);
@@ -470,4 +470,22 @@ test('Midnight theme has valid artwork, private quick actions and no decorative 
   assert.deepEqual(data.pages[0].items.map(x=>x.id),['tv','filmix']);
   assert.ok(!JSON.stringify(data).includes('/private/index.m3u8'));
   assert.equal(channelPage([c],'Кино','https://example.test').template.color,midnight.surface);
+});
+
+test('guide descriptions, safe XMLTV logos and stable channel numbering', () => {
+  const now=Date.now();
+  const c={name:'Cinema',group:'Кино',number:37,tvgId:'c',url:'https://example.test/live'};
+  const p={title:'Film',description:'A detailed {description} of the current film',icon:'https://images.example.test/c.png',start:now-1000,stop:now+60000};
+  const extras={state:{favorites:[],recent:[]},guide:{c:[p]}};
+  const row=()=>channelPage([c],'Кино','https://example.test',extras).items[0];
+  assert.equal(row().headline,'37 · Cinema');
+  assert.equal(row().image,p.icon);
+  assert.match(row().selection.data.text,/A detailed description of the current film/);
+  for (const icon of ['http://images.example.test/c.png','https://user:secret@images.example.test/c.png','https://images.example.test/c.png?token=secret','javascript:alert(1)']) {
+    p.icon=icon;
+    assert.equal(row().image,undefined);
+  }
+  c.logo='https://images.example.test/preferred.png';
+  assert.equal(row().image,c.logo);
+  assert.equal(parseM3u('#EXTINF:-1 tvg-chno="42",Cinema\nhttps://example.test/live')[0].number,42);
 });
