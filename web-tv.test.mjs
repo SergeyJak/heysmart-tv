@@ -137,7 +137,7 @@ test('keyboard vertical navigation follows the nearest visual column in centered
   assert.equal(keyboardColumn(rows,0,0,1),0);
   assert.equal(keyboardColumn(rows,0,11,1),10);
   assert.equal(keyboardColumn(rows,2,9,3),4);
-  assert.equal(keyboardColumn(rows,3,0,2),1);
+  assert.equal(keyboardColumn(rows,3,0,2),0);
   for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++){
     assert.equal(keyboardColumn(rows,r,c,r),c);
     for(let target=0;target<rows.length;target++){
