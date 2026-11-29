@@ -298,7 +298,10 @@ try {
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.goto(base+'/msx/home.json');
   const launcher=await(await page.request.get(base+'/msx/home.json')).json();
-  assert.deepEqual(launcher.pages[0].items.map(i=>i.id),['tv','filmix']);
+  assert.deepEqual(launcher.pages[0].items.map(i=>i.id),['tv','filmix','native-tv']);
+  const compatible=launcher.pages[0].items.find(i=>i.id==='native-tv').action;
+  assert.ok(compatible.startsWith('content:user:'));
+  assert.equal(new URL(compatible.slice('content:user:'.length)).pathname,'/msx/tv.json');
   const action=launcher.pages[0].items.find(i=>i.id==='tv').action;
   assert.ok(action.startsWith('link:'));
   const launch=new URL(action.slice(5));
