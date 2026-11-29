@@ -236,7 +236,12 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.goto(base+'/msx/home.json');
-  await page.goto(base+'/msx/web-tv?from=msx');
+  const launcher=await(await page.request.get(base+'/msx/home.json')).json();
+  assert.deepEqual(launcher.pages[0].items.map(i=>i.id),['tv','filmix']);
+  const action=launcher.pages[0].items.find(i=>i.id==='tv').action;
+  assert.ok(action.startsWith('link:'));
+  const launch=new URL(action.slice(5));
+  await page.goto(base+launch.pathname+launch.search);
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   assert.equal(await page.locator('#exit-msx').count(),0);
   assert.equal(await page.locator('header button:visible').count(),1);
