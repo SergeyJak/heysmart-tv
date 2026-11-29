@@ -1,0 +1,59 @@
+// Real Chromium DOM/keyboard smoke test with synthetic channels and no IPTV credentials.
+// Server authentication and playback URL handling are covered separately by node --test.
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+import {createServer} from '../server.mjs';
+
+const server=createServer({PUBLIC_BASE_URL:'http://127.0.0.1:8080'});
+server.listen(0,'127.0.0.1'); await once(server,'listening');
+const base='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({headless:true});
+try {
+  const page=await browser.newPage({viewport:{width:1280,height:720}});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+    HTMLMediaElement.prototype.play=function(){return Promise.resolve();};
+    HTMLMediaElement.prototype.pause=function(){};
+    HTMLMediaElement.prototype.load=function(){};
+  });
+  const channels=Array.from({length:500},(_,i)=>({id:String(i).padStart(32,'0'),number:i+1,name:'Channel '+(i+1),programme:{title:'Programme '+(i+1),description:'Detailed guide for channel '+(i+1),time:'09:00 – 10:00',progress:.5},next:[]}));
+  await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:{groups:[{name:'Cinema',channels}]}}));
+  let played;
+  await page.route('**/msx/web-tv/play/*',r=>{played=r.request().url().split('/').pop();return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+  await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
+  await page.goto(base+'/msx/web-tv');
+  await page.locator('#heading').getByText('Категории').waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading',{name:'Cinema',exact:true}).waitFor();
+  const current=async()=>Number((await page.locator('#counter').innerText()).split(' / ')[0]);
+  assert.equal(await current(),1);
+  assert.equal(await page.locator('.channel').count(),12);
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(100);
+  assert.equal(await current(),2);
+  await page.keyboard.down('ArrowDown');
+  for(let i=0;i<16;i++){await page.waitForTimeout(100);await page.keyboard.down('ArrowDown');}
+  await page.keyboard.up('ArrowDown');
+  await page.waitForTimeout(200);
+  const stopped=await current();
+  assert.ok(stopped>15&&stopped<40,'held key should accelerate, got '+stopped);
+  await page.waitForTimeout(400);
+  assert.equal(await current(),stopped,'release must stop selection');
+  assert.equal(await page.locator('.channel').count(),12);
+  assert.match(await page.locator('#guide').innerText(),new RegExp('Detailed guide for channel '+stopped));
+  await page.keyboard.press('Enter');
+  await page.locator('#player').waitFor({state:'visible'});
+  assert.equal(played,channels[stopped-1].id);
+  await page.keyboard.press('Enter');
+  await page.locator('#browser').waitFor({state:'visible'});
+  assert.equal(await current(),stopped);
+  await page.keyboard.press('Escape');
+  await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('Chromium: virtual rows, single-step, held acceleration, release, EPG, play and return passed');
+}finally{
+  await browser.close();
+  await new Promise(r=>server.close(r));
+}
