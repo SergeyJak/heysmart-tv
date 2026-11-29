@@ -43,7 +43,11 @@ def build(source, now):
                 if channel and title and start is not None and stop is not None and start < stop and stop > now and start < now + 6 * 3600000:
                     items = guide.setdefault(channel, [])
                     if len(items) < 100 or start < items[-1][0]:
-                        description = " ".join((node.findtext("desc") or "").split())[:1000]
+                        # XMLTV may contain several descriptions, including empty or alternate-language ones.
+                        descriptions = [(" ".join("".join(desc.itertext()).split()), (desc.get("lang") or "").lower())
+                                        for desc in node.findall("desc")]
+                        descriptions = [(value, lang) for value, lang in descriptions if value]
+                        description = max(descriptions, key=lambda pair: (pair[1] in ("ru", "rus", "ru-ru"), len(pair[0])), default=("", ""))[0][:1000]
                         insort_right(items, (start, stop, title[:250], description))
                         if len(items) > 100:
                             items.pop()
