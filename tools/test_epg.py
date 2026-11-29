@@ -41,6 +41,15 @@ class GuideTests(unittest.TestCase):
         guide = epg_index.build(source, int(start.timestamp() * 1000))
         self.assertEqual([p["title"] for p in guide["c"]], [f"Item {i}" for i in range(100)])
 
+    def test_description_and_channel_icon_survive_index(self):
+        source = self.root / "guide.xml"
+        source.write_text('<tv><channel id="c"><icon src="https://images.example/c.png"/></channel>'
+                          '<programme channel="c" start="202611281100" stop="202611281200">'
+                          '<title>News</title><desc>  Detailed  description </desc></programme></tv>')
+        guide = epg_index.build(source, epg_index.timestamp("202611281130"))
+        self.assertEqual(guide["c"][0]["description"], "Detailed description")
+        self.assertEqual(guide["c"][0]["icon"], "https://images.example/c.png")
+
     def test_batch_continues_after_bad_feeds_and_only_configures_successes(self):
         profiles = []
         for name in ("bad", "truncated", "working"):
