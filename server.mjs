@@ -10,7 +10,7 @@ import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
 import { channelScrollPlugin } from './channel-scroll.mjs';
 
-const VERSION = '0.7.9';
+const VERSION = '0.7.10';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -239,11 +239,11 @@ export function recentlyWatchedFirst(channels, recent = []) {
 }
 const categoryId = group => hashId([group]);
 
-function channelPlayback(channel, base, fromList = false) {
+function channelPlayback(channel, base) {
   const playback = {action: 'video:' + channel.url, playerLabel: safeText(channel.name)};
   if (!base) return playback;
   const playerUrl = base + '/msx/player/' + channelId(channel);
-  const channelsAction = fromList ? 'player:content' : 'player:content:user:' + playerUrl + '?view=channels';
+  const channelsAction = 'player:content:user:' + playerUrl + '?view=channels';
   const programmeCard = 'player:content:user:' + playerUrl;
   // MSX can emit background before the Back action opens the list.
   const cancelBackgroundStop = 'delay:iptv-background:cancel';
@@ -266,8 +266,9 @@ function channelPlayback(channel, base, fromList = false) {
   };
 }
 
-function channelPlaybackResponse(channel, base, fromList = false) {
-  const { action, ...player } = channelPlayback(channel, base, fromList);
+function channelPlaybackResponse(channel, base) {
+  // Executed video responses have no related native content, even if launched from a list.
+  const { action, ...player } = channelPlayback(channel, base);
   return actionResponse(action, player);
 }
 
@@ -302,10 +303,10 @@ function channelListReady(exitAction) {
 }
 
 export function channelPage(channels, headline = 'Телевидение', base, extras) {
-  // A native list scrolls to the focused row's template group. Keep groups to one row
-  // unless more rows are needed to fit within MSX's 1024-group limit.
-  const rowsPerGroup = Math.max(1, Math.ceil(channels.length / 1024));
-  return { type: 'list', headline: safeText(headline), cache: false, extension: channelCount(channels.length), ...backdrop(base, true),
+  // Pack three rows into a native template group to reduce scroll transitions.
+  // Keep within the 1024-group limit even for very large playlists.
+  const rowsPerGroup = Math.max(base ? 3 : 1, Math.ceil(channels.length / 1024));
+  return { type: 'list', headline: safeText(headline), cache: false, reuse: false, extension: channelCount(channels.length), ...backdrop(base, true),
     // The native player hides its content on Back. Continue to the catalog when the list closes.
     ...(base ? {ready: channelListReady('[player:stop|back]')} : {}),
     navigationSpan: 6, overlay: {items:[{id:'guide',type:'space',layout:'6,0,6,6',round:true,color:theme.panel,headline:channels[0] ? safeText(channels[0].name) : 'Телепрограмма',text:channels[0] ? guidePreview(channels[0],extras?.guide).text : 'Выберите канал'}]},
@@ -317,18 +318,18 @@ export function channelPage(channels, headline = 'Телевидение', base,
       const starred = extras?.state.favorites.includes(id);
       const preview = guidePreview(c, extras?.guide, now);
       // Debounce expensive EPG redraws while the remote repeats; keep native focus responsive.
-      const selection = {important:true, action: 'delay:channel-guide:0.15:data', data: {actions:[{action:'update:content:overlay:guide',data:preview}]}};
+      const selection = {important:true, action: 'delay:channel-guide:0.25:update:content:overlay:guide', data: preview};
       return { id: 'channel-' + i, headline: (starred ? '★ ' : '') + safeText(c.name),
         text: programme ? tone(clock.format(programme.start),theme.accent) + '  ' + safeText(programme.title) : safeText(c.group || 'Телепрограмма недоступна'),
         truncation:'headline|text',
         selection,
         ...(programme ? {progress:Math.max(0,Math.min(1,(now-programme.start)/(programme.stop-programme.start))),progressColor:theme.accent,progressBackColor:theme.track,live:{type:'schedule',from:programme.start,to:programme.stop,over:{text:'Обновите телепрограмму',progress:-1}}} : {progress:-1}),
         ...(c.logo ? { image: c.logo, imageWidth: 1.25, imageFiller: 'fit', imageOverlay: 0, wrapperColor: theme.panel } : {}),
-        ...channelPlayback(c, base, true),
+        ...channelPlayback(c, base),
         ...(extras && base ? {action:'execute:user:' + base + '/msx/remember/' + id + '?from=list'} : {}),
         ...(extras && base ? { options: { items: [
           {type:'button',layout:'0,0,8,1',key:'yellow',label:starred?'Убрать из избранного':'В избранное',action:'execute:user:' + base + '/msx/favorite/' + id},
-          {type:'button',layout:'0,1,8,1',label:'Смотреть напрямую',...channelPlayback(c,base,true)}
+          {type:'button',layout:'0,1,8,1',label:'Смотреть напрямую',...channelPlayback(c,base)}
         ] } } : {})
       };
     }) : [{id:'empty',headline:'Пока здесь пусто',text:headline==='Избранное'?'Выберите канал и откройте его меню.':headline==='Последние'?'Выберите «Смотреть и запомнить» в меню канала.':'Каналы появятся после обновления списка.',type:'space'}] };
@@ -608,7 +609,7 @@ export function createServer(env = process.env) {
         const state = readState(profile, channels);
         state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,RECENT_MAX);
         saveState(profile,state);
-        return send(200,operation === 'watched' ? actionResponse('quiet') : channelPlaybackResponse(channel, base.origin, requestUrl.searchParams.get('from') === 'list'));
+        return send(200,operation === 'watched' ? actionResponse('quiet') : channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
