@@ -562,7 +562,7 @@ export function createServer(env = process.env) {
         const css = path.endsWith('.css');
         res.writeHead(200,{'Content-Type':html?'text/html; charset=utf-8':css?'text/css; charset=utf-8':'application/javascript; charset=utf-8',
           'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-          'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
+          'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
         return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
       }
       const webPlay = /^\/msx\/web-tv\/play\/([a-f0-9]{32})$/.exec(path);
