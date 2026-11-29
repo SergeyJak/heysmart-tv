@@ -10,7 +10,9 @@ import { ADMIN_PATH, createAdmin } from './admin.mjs';
 
 import { channelScrollPlugin } from './channel-scroll.mjs';
 
-const VERSION = '0.7.12';
+import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
+
+const VERSION = '0.8.0';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
@@ -550,6 +552,48 @@ export function createServer(env = process.env) {
       if (req.method === 'OPTIONS' && path.startsWith('/msx/')) {
         res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' });
         return res.end();
+      }
+      if (path === '/msx/web-tv' || path === '/msx/web-tv/style.css' || path === '/msx/web-tv/client.js') {
+        if (req.method !== 'GET') return send(405,{error:'Method not allowed'});
+        const html = path === '/msx/web-tv';
+        const css = path.endsWith('.css');
+        res.writeHead(200,{'Content-Type':html?'text/html; charset=utf-8':css?'text/css; charset=utf-8':'application/javascript; charset=utf-8',
+          'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+          'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
+        return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
+      }
+      const webPlay = /^\/msx\/web-tv\/play\/([a-f0-9]{32})$/.exec(path);
+      if (webPlay) {
+        if (req.method !== 'POST') return send(405,{error:'Method not allowed'});
+        // This standalone same-origin browser API is not a cross-origin MSX action.
+        if (req.headers.origin && req.headers.origin !== base.origin) return send(403,{error:'Origin not allowed'});
+        const profile=await getSession(req);
+        if (!profile) return send(401,{error:'Login required'});
+        const channels=await loadChannels(profile);
+        const channel=channels.find(c=>c.streamId===webPlay[1]);
+        if (!channel) return send(404,{error:'Channel not found'});
+        const state=readState(profile,channels);
+        state.recent=[channel.streamId,...state.recent.filter(id=>id!==channel.streamId)].slice(0,RECENT_MAX);
+        saveState(profile,state);
+        return send(200,{url:channel.url},{'Access-Control-Allow-Origin':base.origin});
+      }
+      if (path === '/msx/web-tv/catalog') {
+        if (req.method !== 'GET') return send(405,{error:'Method not allowed'});
+        if (req.headers.origin && req.headers.origin !== base.origin) return send(403,{error:'Origin not allowed'});
+        const profile=await getSession(req);
+        if (!profile) return send(401,{error:'Login required'});
+        const channels=await loadChannels(profile), extras=await loadExtras(profile,channels);
+        const now=Date.now(), groups=new Map();
+        for (const c of recentlyWatchedFirst(channels,extras.state.recent)) {
+          if (!groups.has(c.group)) groups.set(c.group,[]);
+          const p=currentProgram(extras.guide,c.tvgId,now);
+          const format=p=>({title:p.title,time:clock.format(p.start)+' – '+clock.format(p.stop)});
+          const future=c.tvgId && Object.hasOwn(extras.guide,c.tvgId) && Array.isArray(extras.guide[c.tvgId]) ? extras.guide[c.tvgId].filter(p=>validProgramme(p)&&p.start>now).sort((a,b)=>a.start-b.start).slice(0,5).map(format) : [];
+          groups.get(c.group).push({id:channelId(c),name:c.name,number:c.number,logo:channelLogo(c,extras.guide),
+            favorite:extras.state.favorites.includes(channelId(c)),
+            programme:p?{...format(p),description:safeDescription(p.description),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:future});
+        }
+        return send(200,{groups:[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels}))},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);

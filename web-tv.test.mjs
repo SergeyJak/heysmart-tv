@@ -1,0 +1,83 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createScroll} from './web-scroll.mjs';
+import {createServer} from './server.mjs';
+
+test('single press moves one row; held navigation accelerates smoothly, release stops it',()=>{
+  const s=createScroll(300,8);
+  s.down(1,0); s.up(1);
+  for(let t=16;t<=240;t+=16)s.frame(t);
+  assert.equal(s.frame(250).selected,1);
+  s.down(1,300);
+  let prev=s.frame(300), early, late;
+  for(let t=316;t<=2300;t+=16){
+    const cur=s.frame(t);
+    assert.ok(cur.position>=prev.position);
+    assert.ok(cur.position-prev.position<1);
+    if(t===812)early=cur.position;
+    if(t===1308)late=cur.position;
+    prev=cur;
+  }
+  assert.ok(early>2 && late>early);
+  assert.ok(prev.selected>20);
+  const selected=prev.selected;
+  s.up(1);
+  for(let t=2316;t<2800;t+=16)s.frame(t);
+  assert.equal(s.frame(2800).selected,selected);
+  assert.ok(Math.abs(s.frame(2816).position-selected)<0.01);
+});
+
+test('repeated keydown does not reset ramp; reversal and list bounds',()=>{
+  const s=createScroll(25,8);
+  s.down(1,0);
+  for(let t=16;t<=3000;t+=16){s.down(1,t);s.frame(t);}
+  assert.equal(s.frame(3010).selected,24);
+  assert.equal(s.frame(3020).offset,17);
+  s.down(-1,3100);
+  for(let t=3116;t<=6100;t+=16)s.frame(t);
+  assert.equal(s.frame(6110).selected,0);
+  assert.equal(s.frame(6120).offset,0);
+  s.up(-1);s.jump(12);
+  assert.equal(s.frame(6200).selected,12);
+});
+
+test('standalone catalog and playback require session and never publish other profiles',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'web-tv-'));
+  const profiles=join(dir,'profiles.json'), a=join(dir,'a.m3u'), b=join(dir,'b.m3u');
+  await writeFile(a,'#EXTINF:-1 group-title="Kino" tvg-chno="10",Alpha\nhttps://example.test/a.m3u8\n#EXTINF:-1 group-title="Kino",Beta\nhttps://example.test/b.m3u8');
+  await writeFile(b,'#EXTINF:-1,Other\nhttps://example.test/private.m3u8');
+  await writeFile(profiles,JSON.stringify([{name:'A',code:'111111111111',playlist:a},{name:'B',code:'222222222222',playlist:b}]));
+  const server=createServer({PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const request=(p,options)=>fetch(base+p,options);
+  const shell=await request('/msx/web-tv');
+  assert.equal(shell.status,200);
+  assert.match(shell.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.match(await shell.text(),/LAB/);
+  assert.equal((await request('/msx/web-tv/client.js')).status,200);
+  assert.equal((await request('/msx/web-tv/catalog')).status,401);
+  const login=async code=>({Cookie:(await request('/msx/access',{method:'POST',body:JSON.stringify({code})})).headers.get('set-cookie').split(';')[0]});
+  const headers=await login('111111111111'), other=await login('222222222222');
+  const catalog=async()=>await(await request('/msx/web-tv/catalog',{headers})).json();
+  const data=await catalog();
+  assert.equal(data.groups.length,1);
+  assert.deepEqual(data.groups[0].channels.map(c=>c.name),['Alpha','Beta']);
+  assert.equal(data.groups[0].channels[0].number,10);
+  assert.doesNotMatch(JSON.stringify(data),/m3u8|Other/);
+  const path='/msx/web-tv/play/'+data.groups[0].channels[1].id;
+  assert.equal((await request(path,{method:'POST'})).status,401);
+  assert.equal((await request(path,{method:'POST',headers:other})).status,404);
+  assert.equal((await request(path,{method:'POST',headers:{...headers,Origin:'https://msx.benzac.de'}})).status,403);
+  assert.equal((await request(path,{headers})).status,405);
+  assert.equal((await(await request(path,{method:'POST',headers})).json()).url,'https://example.test/b.m3u8');
+  assert.equal((await catalog()).groups[0].channels[0].name,'Beta');
+  const native=await(await request('/msx/tv.json',{headers})).json();
+  assert.equal(native.headline,'Телевидение · A');
+  assert.doesNotMatch(JSON.stringify(native),/web-tv/);
+});
