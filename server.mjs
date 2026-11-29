@@ -12,7 +12,7 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
-const VERSION = '0.8.2';
+const VERSION = '0.8.3';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 128;
