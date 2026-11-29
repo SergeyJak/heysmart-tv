@@ -65,17 +65,47 @@ if not cabinet_file.is_absolute():
     cabinet_file = (gateway / "cwd").resolve() / cabinet_file
 cabinets = json.loads((cabinet_file / "profiles.json").read_bytes())["profiles"]
 
-plans = [("Родители", Path(main["playlist"]), main.get("epgIndex"))]
-downloads = {}
-for name, latin in [("Кристина", "kristina"), ("Вадим", "vadim")]:
+cabinet_by_slot = {row["slot"]: row for row in cabinets if row["slot"] in (2, 3)}
+if len(cabinet_by_slot) != 2:
+    raise SystemExit("В настройках шлюза нужны два отдельных кабинета, №2 и №3.")
+
+family_cabinets = [("Кристина", "kristina"), ("Вадим", "vadim")]
+selected = {}
+for name, latin in family_cabinets:
     matches = [
-        row for row in cabinets
+        slot for slot, row in cabinet_by_slot.items()
         if set(re.findall(r"[^\W_]+", row["name"].casefold())) & {name.casefold(), latin}
     ]
-    if len(matches) != 1 or matches[0]["slot"] not in (2, 3):
-        raise SystemExit(f"Кабинет {name} не удалось определить однозначно.")
-    row = matches[0]
-    slot, token = row["slot"], row["token"]
+    if len(matches) == 1:
+        selected[name] = matches[0]
+if len(set(selected.values())) != len(selected):
+    selected.clear()
+
+def ask_cabinet(name, available):
+    try:
+        with open("/dev/tty", encoding="utf-8") as terminal:
+            print(f"Выбери кабинет для профиля «{name}».", file=sys.stderr)
+            for slot in sorted(available):
+                label = str(cabinet_by_slot[slot]["name"])
+                label = "".join(char if char.isprintable() else " " for char in label)
+                print(f"  {slot} — {label}", file=sys.stderr)
+            print("Номер кабинета (Enter — отмена): ", end="", flush=True, file=sys.stderr)
+            answer = terminal.readline().strip()
+    except OSError:
+        raise SystemExit(f"Не удалось определить кабинет {name}. Запусти команду в интерактивном SSH-терминале.")
+    if answer not in {str(slot) for slot in available}:
+        raise SystemExit("Выбор отменён. Профили не изменены.")
+    return int(answer)
+
+for name, _ in family_cabinets:
+    if name not in selected:
+        selected[name] = ask_cabinet(name, set(cabinet_by_slot) - set(selected.values()))
+
+plans = [("Родители", Path(main["playlist"]), main.get("epgIndex"))]
+downloads = {}
+for name, _ in family_cabinets:
+    slot = selected[name]
+    token = cabinet_by_slot[slot]["token"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{22,128}", token):
         raise SystemExit(f"Неверный ключ кабинета {name}.")
     playlist = config.parent / f"heysmart-cabinet-{slot}.m3u8"
