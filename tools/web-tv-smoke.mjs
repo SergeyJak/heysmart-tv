@@ -9,15 +9,198 @@ const server=createServer({PUBLIC_BASE_URL:'http://127.0.0.1:8080'});
 server.listen(0,'127.0.0.1'); await once(server,'listening');
 const base='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true});
+
+async function compatibilityPage(check) {
+  const page=await browser.newPage({viewport:{width:1280,height:720}});
+  page.setDefaultTimeout(4000);
+  const channel={id:'1'.repeat(32),number:1,name:'Test Channel',programme:null,next:[],favorite:false};
+  const catalog={groups:[{id:'favorites',name:'Избранное',channels:[]},{name:'Cinema',channels:[channel]}]};
+  await page.route('**/msx/web-tv/play/*',r=>r.fulfill({json:{url:base+'/sample.m3u8'}}));
+  await page.route('**/msx/web-tv/info/*',r=>r.fulfill({json:channel}));
+  await page.route('**/msx/web-tv/favorite/*',r=>r.fulfill({json:{favorite:true}}));
+  const openPlayer=async()=>{
+    await page.locator('#list .name').filter({hasText:/^Cinema$/}).click();
+    await page.locator('#list .name').filter({hasText:/^Test Channel$/}).click();
+    await page.locator('#player').waitFor({state:'visible'});
+  };
+  try { await check(page,catalog,openPlayer); }
+  finally { await page.close(); }
+}
+
+async function stubMedia(page, failFirst=false) {
+  await page.addInitScript(failFirst=>{
+    let attempts=0;
+    const proto=HTMLMediaElement.prototype;
+    Object.defineProperty(proto,'src',{
+      get(){return this.getAttribute('data-test-src')||'';},
+      set(value){this.setAttribute('data-test-src',value);},
+    });
+    Object.defineProperty(proto,'currentTime',{writable:true,value:0});
+    Object.defineProperty(proto,'paused',{get(){return !this.testMediaPlaying;}});
+    proto.removeAttribute=function(name){
+      Element.prototype.removeAttribute.call(this,name==='src'?'data-test-src':name);
+    };
+    proto.play=function(){
+      this.testActiveSrc=this.src;
+      if(++attempts===1&&failFirst)return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
+      this.testMediaPlaying=true;
+      this.dispatchEvent(new Event('play'));
+      return Promise.resolve();
+    };
+    proto.pause=function(){this.testMediaPlaying=false;this.dispatchEvent(new Event('pause'));};
+    proto.load=function(){this.currentTime=0;this.testActiveSrc=this.src;};
+  },failFirst);
+}
+
+async function checkLegacyWebApi() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    await page.addInitScript(()=>{
+      window.fetch=undefined;
+      Array.prototype.find=undefined;
+      Array.prototype.findIndex=undefined;
+    });
+    let loggedIn=false;
+    await page.route('**/msx/web-tv/catalog',r=>loggedIn
+      ? r.fulfill({json:catalog})
+      : r.fulfill({status:401,json:{error:'Login required'}}));
+    await page.route('**/msx/access',r=>{
+      assert.deepEqual(r.request().postDataJSON(),{code:'111111111111'});
+      loggedIn=true;
+      return r.fulfill({json:{response:{status:200}}});
+    });
+    await page.goto(base+'/msx/web-tv');
+    await page.locator('#code').waitFor({state:'visible'});
+    await page.keyboard.type('111111111111');
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+    await openPlayer();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.locator('#info-favorite[aria-pressed="true"]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await page.locator('#list .channel.active').getByText(/Test Channel/).waitFor();
+  });
+}
+
+function lgBack(page) {
+  return page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{
+    keyCode:461,which:461,bubbles:true,cancelable:true
+  })));
+}
+
+async function checkHistoryBack() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/home.json');
+    const entry=base+'/msx/web-tv?from=msx';
+    await page.goto(entry);
+    await openPlayer();
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#player-info').waitFor({state:'visible'});
+    const systemBack=()=>page.evaluate(()=>window.history.back());
+    await systemBack();
+    await page.locator('#player-info').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#player').isVisible(),true);
+    await lgBack(page);
+    await page.locator('#list .channel.active').getByText('Test Channel',{exact:true}).waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('#player').waitFor({state:'visible'});
+    await systemBack();
+    await page.locator('#list .channel.active').getByText('Test Channel',{exact:true}).waitFor();
+    await systemBack();
+    await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+    assert.equal(await page.locator('#exit-msx').count(),0);
+    await systemBack();
+    await page.waitForURL(base+'/msx/home.json');
+  });
+}
+
+async function checkPlaybackRecovery() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page,true);
+    await page.clock.install();
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    let releaseFavorite;
+    const pendingFavorite=new Promise(resolve=>{releaseFavorite=resolve;});
+    await page.route('**/msx/web-tv/favorite/*',async r=>{
+      await pendingFavorite;
+      return r.fulfill({status:503,json:{error:'Unavailable'}});
+    });
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const retry=page.getByRole('button',{name:'Повторить',exact:true});
+    const video=page.locator('#video');
+    const activeSource=()=>video.evaluate(el=>el.testActiveSrc);
+    await retry.waitFor();
+    assert.equal(await activeSource(),'');
+    assert.equal(await retry.evaluate(button=>button===document.activeElement),true);
+    await page.keyboard.press('Enter');
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await page.locator('#player').isVisible(),true);
+    // A live playlist can assign a start offset before it can play.
+    await video.evaluate(el=>{el.currentTime=20;el.dispatchEvent(new Event('timeupdate'));});
+    await page.clock.fastForward(40000);
+    assert.equal(await retry.isVisible(),false);
+    assert.equal(await activeSource(),base+'/sample.m3u8');
+    await page.clock.fastForward(21000);
+    await retry.waitFor();
+    assert.equal(await activeSource(),'');
+    await page.keyboard.press('Enter');
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await activeSource(),base+'/sample.m3u8');
+    await page.clock.fastForward(25000);
+    assert.equal(await retry.isVisible(),false);
+    await video.evaluate(el=>el.dispatchEvent(new Event('playing')));
+    await page.locator('#video').evaluate(video=>{
+      video.currentTime=1;
+      video.dispatchEvent(new Event('timeupdate'));
+    });
+    await page.clock.fastForward(5000);
+    assert.equal(await retry.isVisible(),false);
+    await page.keyboard.press('ArrowDown');
+    const favoriteRequest=page.waitForRequest(r=>r.url().includes('/msx/web-tv/favorite/'));
+    await page.keyboard.press('Enter');
+    await favoriteRequest;
+    await page.clock.fastForward(9000);
+    await retry.waitFor();
+    const status=page.locator('#status');
+    assert.equal(await activeSource(),'');
+    const timeoutMessage=await status.textContent();
+    assert.match(timeoutMessage,/Поток не отвечает/);
+    const favoriteResponse=page.waitForResponse(r=>r.url().includes('/msx/web-tv/favorite/'));
+    releaseFavorite();
+    await (await favoriteResponse).finished();
+    await page.waitForTimeout(100);
+    assert.equal(await status.textContent(),timeoutMessage);
+    await page.locator('#video').evaluate(video=>{
+      video.currentTime=2;
+      video.dispatchEvent(new Event('timeupdate'));
+    });
+    assert.equal(await retry.isVisible(),true);
+    assert.equal(await retry.evaluate(button=>button===document.activeElement),true);
+    await page.keyboard.press('Enter');
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await page.locator('#player').isVisible(),true);
+    await page.keyboard.press('Escape');
+    await page.locator('#list .channel.active').getByText('Test Channel',{exact:true}).waitFor();
+    await page.clock.fastForward(15000);
+    assert.equal(await page.locator('#status').textContent(),'');
+  });
+}
+
 try {
+  await checkLegacyWebApi();
+  await checkHistoryBack();
+  // The player suspends its watchdog on hidden pages. Keep this page in the foreground.
+  await checkPlaybackRecovery();
+
   const page=await browser.newPage({viewport:{width:1280,height:720}});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  await page.addInitScript(()=>{
-    HTMLMediaElement.prototype.play=function(){return Promise.resolve();};
-    HTMLMediaElement.prototype.pause=function(){};
-    HTMLMediaElement.prototype.load=function(){};
-  });
+  await stubMedia(page);
   const channels=Array.from({length:500},(_,i)=>({id:String(i).padStart(32,'0'),number:i+1,name:i===499?'AAA Channel 500':'Channel '+(i+1),programme:{title:'Programme '+(i+1),description:'Detailed guide for channel '+(i+1),time:'09:00 – 10:00',progress:.5},next:[]}));
   const favorites=[];
   await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:{groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},{name:'Cinema',channels,art:'/msx/art/category-0.svg?v=2'}]}}));
@@ -30,7 +213,6 @@ try {
   });
   let played;
   await page.route('**/msx/web-tv/play/*',r=>{played=r.request().url().split('/').pop();return r.fulfill({json:{url:base+'/sample.m3u8'}});});
-  await page.route('**/sample.m3u8',r=>r.fulfill({body:'#EXTM3U',contentType:'application/vnd.apple.mpegurl'}));
   // Keep the initial catalog response pending to catch a password flash deterministically.
   const startup=await browser.newPage({viewport:{width:1280,height:720}});
   let releaseCatalog;
@@ -175,7 +357,8 @@ try {
   assert.equal(await page.locator('#player-title').textContent(),channels[stopped-1].name);
   assert.equal(await page.locator('#player-programme').textContent(),channels[stopped-1].programme.title);
   await page.locator('#playerbar').waitFor({state:'hidden',timeout:10000});
-  const source=await page.locator('#video').getAttribute('src');
+  const source=await page.locator('#video').evaluate(video=>video.src);
+  assert.equal(source,base+'/sample.m3u8');
   await page.keyboard.press('ArrowDown');
   await page.locator('#player-info').waitFor({state:'visible'});
   assert.equal(await page.locator('#info-close').count(),0);
@@ -192,7 +375,7 @@ try {
   assert.match(await page.locator('#info-description').innerText(),new RegExp('Detailed guide for channel '+stopped));
   await page.keyboard.press('Enter');
   await page.locator('#info-favorite[aria-pressed="true"]:not([disabled])').waitFor({state:'visible'});
-  assert.equal(await page.locator('#video').getAttribute('src'),source);
+  assert.equal(await page.locator('#video').evaluate(video=>video.src),source);
   await page.keyboard.press('Escape');
   await page.locator('#player-info').waitFor({state:'hidden'});
   assert.equal(await page.locator('#player').isVisible(),true);
@@ -310,10 +493,10 @@ try {
   assert.equal(await page.locator('#exit-msx').count(),0);
   assert.equal(await page.locator('header button:visible').count(),1);
   assert.equal(await page.locator('#search-open svg').count(),1);
-  await page.keyboard.press('Escape');
+  await lgBack(page);
   await page.waitForURL(base+'/msx/home.json');
   assert.deepEqual(errors,[]);
-  console.log('Chromium: virtual rows, single-step, held acceleration, release, EPG, play and return passed');
+  console.log('Chromium: legacy API, LG Back, playback recovery, navigation, EPG and favorites passed');
 }finally{
   await browser.close();
   await new Promise(r=>server.close(r));

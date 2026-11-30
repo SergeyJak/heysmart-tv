@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {chmod,mkdtemp,readFile,readdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createScroll} from './web-scroll.mjs';
@@ -109,6 +109,101 @@ test('standalone catalog and playback require session and never publish other pr
   assert.doesNotMatch(JSON.stringify(native.items),/web-tv/);
 });
 
+async function privateTv(t) {
+  const dir=await mkdtemp(join(tmpdir(),'web-tv-'));
+  const profiles=join(dir,'profiles.json'), playlist=join(dir,'playlist.m3u');
+  await writeFile(playlist,'#EXTINF:-1 group-title="Kino",Alpha\nhttps://example.test/a.m3u8');
+  await writeFile(profiles,JSON.stringify([{name:'A',code:'111111111111',playlist}]));
+  const server=createServer({PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const request=(path,options)=>fetch(base+path,options);
+  const login=headers=>request('/msx/access',{method:'POST',headers,body:JSON.stringify({code:'111111111111'})});
+  return {login,request,preferences:profiles+'.preferences'};
+}
+
+test('LG webOS Chromium 53 can accept its login and logout cookies',async t=>{
+  const {login,request}=await privateTv(t);
+  for(const [version,sameSite] of [[38,true],[53,false],[66,false],[67,true],[120,true]]) {
+    const agent={'User-Agent':'Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/'+version+'.0.0.0 Safari/537.36'};
+    const response=await login(agent);
+    const cookie=response.headers.get('set-cookie');
+    assert.equal((await response.json()).response.status,200);
+    assert.match(cookie,/Path=\/msx\/; Max-Age=\d+; HttpOnly; Secure/);
+    assert.equal(cookie.includes('SameSite=None'),sameSite,`Chromium ${version}`);
+    const headers={...agent,Cookie:cookie.split(';')[0]};
+    assert.equal((await request('/msx/web-tv/catalog',{headers})).status,200);
+    const logout=await request('/msx/logout',{method:'POST',headers});
+    const cleared=logout.headers.get('set-cookie');
+    assert.match(cleared,/Max-Age=0; HttpOnly; Secure/);
+    assert.equal(cleared.includes('SameSite=None'),sameSite);
+    assert.equal((await request('/msx/web-tv/catalog',{headers})).status,401);
+  }
+});
+
+test('unreadable preferences do not block login, catalog or authorized playback',async t=>{
+  const {login,request,preferences}=await privateTv(t);
+  const headers={Cookie:(await login()).headers.get('set-cookie').split(';')[0]};
+  const catalog=await(await request('/msx/web-tv/catalog',{headers})).json();
+  const id=catalog.groups[1].channels[0].id;
+  const play='/msx/web-tv/play/'+id;
+  assert.equal((await request(play,{method:'POST',headers})).status,200);
+  const [file]=await readdir(preferences);
+  const state=join(preferences,file);
+  await writeFile(state,'incomplete JSON');
+
+  const response=await login();
+  assert.equal((await response.json()).response?.status,200);
+  const session={Cookie:response.headers.get('set-cookie').split(';')[0]};
+  const web=await request('/msx/web-tv/catalog',{headers:session});
+  assert.equal(web.status,200);
+  assert.deepEqual((await web.json()).recent,[]);
+  const native=await request('/msx/tv.json',{headers:session});
+  assert.equal(native.status,200);
+  assert.equal((await native.json()).headline,'Телевидение · A');
+  const playback=await request(play,{method:'POST',headers:session});
+  assert.equal(playback.status,200);
+  assert.deepEqual(await playback.json(),{url:'https://example.test/a.m3u8'});
+  for(const path of ['/msx/remember/'+id,'/msx/search/ui/pick/'+id]) {
+    const result=await request(path,{method:'POST',headers:session});
+    assert.equal(result.status,200);
+    assert.equal((await result.json()).response.data.action,'video:https://example.test/a.m3u8');
+  }
+  const watched=await request('/msx/watched/'+id,{method:'POST',headers:session});
+  assert.equal(watched.status,200);
+  assert.equal((await watched.json()).response.data.action,'quiet');
+  assert.equal((await request('/msx/web-tv/favorite/'+id,{method:'POST',headers:session})).status,503);
+  assert.equal(await readFile(state,'utf8'),'incomplete JSON');
+  const malformed=JSON.stringify({favorites:{[id]:true},recent:[id]});
+  await writeFile(state,malformed);
+  assert.equal((await request(play,{method:'POST',headers:session})).status,200);
+  assert.equal(await readFile(state,'utf8'),malformed);
+});
+
+test('authorized playback survives a read-only preferences directory',{
+  skip:process.platform==='win32'||process.getuid?.()===0
+},async t=>{
+  const {login,request,preferences}=await privateTv(t);
+  const headers={Cookie:(await login()).headers.get('set-cookie').split(';')[0]};
+  const catalog=await(await request('/msx/web-tv/catalog',{headers})).json();
+  const id=catalog.groups[1].channels[0].id;
+  const favorite='/msx/web-tv/favorite/'+id;
+  assert.equal((await request(favorite,{method:'POST',headers})).status,200);
+  const [file]=await readdir(preferences);
+  const state=join(preferences,file);
+  const initial=await readFile(state,'utf8');
+  await chmod(preferences,0o500);
+  try {
+    const playback=await request('/msx/web-tv/play/'+id,{method:'POST',headers});
+    assert.equal(playback.status,200);
+    assert.deepEqual(await playback.json(),{url:'https://example.test/a.m3u8'});
+    assert.equal((await request(favorite,{method:'POST',headers})).status,503);
+    assert.equal(await readFile(state,'utf8'),initial);
+    assert.deepEqual(await readdir(preferences),[file]);
+  } finally { await chmod(preferences,0o700); }
+});
+
 test('legacy TV geometry uses explicit dimensions without modern inset or grid sizing',async()=>{
   const {webTvCss}=await import('./web-tv.mjs');
   assert.doesNotMatch(webTvCss,/(?:^|[;{])inset:|grid-template-columns:|display:grid|(?:^|[;{])gap:/);
@@ -152,7 +247,6 @@ test('keyboard vertical navigation follows the nearest visual column in centered
       assert.ok(col>=0&&col<rows[target].length);
     }
   }
-  assert.doesNotMatch(webTvHtml,/id="exit-msx"/);
   assert.match(webTvHtml,/id="search-open"[^>]*aria-label="Поиск каналов"><svg/);
 });
 

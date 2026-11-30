@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises';
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
@@ -448,6 +448,7 @@ export function createServer(env = process.env) {
   const filmix = parseFilmixAction(env.FILMIX_ACTION || (env.FILMIX_URL ? 'link:' + env.FILMIX_URL : null));
   if (env.TV_PLAYLIST_FILE) throw new Error('Private playlists require TV_PROFILES_FILE; legacy public catalog disabled');
   if (env.TV_PROFILES_FILE && base.protocol !== 'https:') throw new Error('Private profiles require HTTPS');
+  const playerScript = webTvClientScript(env.TV_PLAYBACK_STARTUP_TIMEOUT_SECONDS);
   const sessionDir = env.TV_PROFILES_FILE ? env.TV_PROFILES_FILE + '.sessions' : null;
   const allowedOrigin = env.MSX_ORIGIN || 'https://msx.benzac.de';
   const hash = s => digest(s).toString('hex');
@@ -456,7 +457,12 @@ export function createServer(env = process.env) {
     const match = (req.headers.cookie || '').match(/(?:^|;\s*)__Secure-heysmart_tv=([0-9a-f]{64})(?:;|$)/);
     return match?.[1] || null;
   };
-  const cookie = (token, age) => COOKIE + '=' + token + '; Path=/msx/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=None';
+  const cookie = (req, token, age) => {
+    // Chromium 51–66, including webOS 4, rejects cookies with SameSite=None.
+    const version = Number(/(?:^|\s)(?:Chrome|Chromium)\/(\d+)\./.exec(req.headers['user-agent'] || '')?.[1]);
+    const sameSite = version >= 51 && version <= 66 ? '' : '; SameSite=None';
+    return COOKIE + '=' + token + '; Path=/msx/; Max-Age=' + age + '; HttpOnly; Secure' + sameSite;
+  };
   const sessionPath = token => sessionDir + '/' + hash(token) + '.json';
   const profiles = async () => {
     const data = JSON.parse(await readFile(env.TV_PROFILES_FILE, 'utf8'));
@@ -481,28 +487,50 @@ export function createServer(env = process.env) {
   };
   const stateDir = env.TV_PROFILES_FILE ? env.TV_PROFILES_FILE + '.preferences' : null;
   const statePath = p => stateDir + '/' + hash(JSON.stringify([p.name,p.playlist])) + '.json';
-  const readState = (p, channels) => {
+  const readState = (p, channels, {strict = false} = {}) => {
     try {
-      const state = safeState(JSON.parse(readFileSync(statePath(p),'utf8')));
+      const raw = JSON.parse(readFileSync(statePath(p),'utf8'));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+          ['favorites','recent'].some(key => Object.hasOwn(raw,key) && !Array.isArray(raw[key]))) {
+        throw new TypeError('Invalid preferences format');
+      }
+      const state = safeState(raw);
       const canonical = new Map();
       for (const c of channels) for (const id of c.aliases) canonical.set(id, c.streamId);
       const resolve = ids => ids.map(id => canonical.get(id) ?? id);
       return safeState({favorites:resolve(state.favorites), recent:resolve(state.recent)});
     }
-    catch (error) { if (error.code === 'ENOENT') return emptyState(); throw error; }
+    catch (error) {
+      if (strict && error.code !== 'ENOENT') throw error;
+      return emptyState();
+    }
   };
   const saveState = (p,state) => {
     mkdirSync(stateDir,{recursive:true,mode:0o700});
     const path = statePath(p), tmp = path + '.' + randomBytes(8).toString('hex') + '.tmp';
-    writeFileSync(tmp,JSON.stringify(safeState(state)),{mode:0o600,flag:'wx'});
-    renameSync(tmp,path);
+    const fd = openSync(tmp,'wx',0o600);
+    try {
+      try { writeFileSync(fd,JSON.stringify(safeState(state))); }
+      finally { closeSync(fd); }
+      renameSync(tmp,path);
+    } catch (error) {
+      try { unlinkSync(tmp); } catch { /* Preserve the write error. */ }
+      throw error;
+    }
   };
   const toggleFavorite = (profile, channels, id) => {
-    const state = readState(profile, channels);
+    const state = readState(profile, channels, {strict:true});
     const exists = state.favorites.includes(id);
     state.favorites = exists ? state.favorites.filter(value => value !== id) : [id, ...state.favorites].slice(0,100);
     saveState(profile, state);
     return !exists;
+  };
+  const rememberChannel = (profile, channels, id) => {
+    try {
+      const state = readState(profile, channels, {strict:true});
+      state.recent = [id, ...state.recent.filter(value => value !== id)].slice(0, RECENT_MAX);
+      saveState(profile, state);
+    } catch { /* Preferences can be repaired independently of playback. */ }
   };
   const loadChannels = async profile => {
     const channels = distinguishStreams(parseM3u(await readFile(profile.playlist,'utf8')).filter(c => new URL(c.url).origin === base.origin).slice(0,5000));
@@ -587,7 +615,7 @@ export function createServer(env = process.env) {
         res.writeHead(200,{'Content-Type':html?'text/html; charset=utf-8':css?'text/css; charset=utf-8':'application/javascript; charset=utf-8',
           'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
           'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
-        return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
+        return res.end(html?webTvHtml:css?webTvCss:playerScript);
       }
       const webInfo = /^\/msx\/web-tv\/(info|favorite)\/([a-f0-9]{32})$/.exec(path);
       if (webInfo) {
@@ -614,9 +642,7 @@ export function createServer(env = process.env) {
         const channels=await loadChannels(profile);
         const channel=channels.find(c=>c.streamId===webPlay[1]);
         if (!channel) return send(404,{error:'Channel not found'});
-        const state=readState(profile,channels);
-        state.recent=[channel.streamId,...state.recent.filter(id=>id!==channel.streamId)].slice(0,RECENT_MAX);
-        saveState(profile,state);
+        rememberChannel(profile, channels, channel.streamId);
         return send(200,{url:channel.url},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/web-tv/catalog') {
@@ -689,11 +715,9 @@ export function createServer(env = process.env) {
           toggleFavorite(profile, channels, id);
           return send(200,actionResponse('reload:content'));
         }
-        const prefs=readState(profile,channels);
         const state=searchState(req), query=state.query.trim();
         if (query) state.recent=[query,...state.recent.filter(x=>x!==query)].slice(0,5);
-        prefs.recent=[id,...prefs.recent.filter(x=>x!==id)].slice(0,RECENT_MAX);
-        saveState(profile,prefs);
+        rememberChannel(profile, channels, id);
         return send(200,channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/search/start' && req.method === 'POST') {
@@ -714,16 +738,14 @@ export function createServer(env = process.env) {
           const added = toggleFavorite(profile, channels, id);
           return send(200,actionResponse(added?'success:Добавлено в избранное':'success:Удалено из избранного'));
         }
-        const state = readState(profile, channels);
-        state.recent = [id,...state.recent.filter(x=>x!==id)].slice(0,RECENT_MAX);
-        saveState(profile,state);
+        rememberChannel(profile, channels, id);
         return send(200,operation === 'watched' ? actionResponse('quiet') : channelPlaybackResponse(channel, base.origin));
       }
       if (path === '/msx/logout' && req.method === 'POST') {
         const token = tokenFrom(req);
         if (token) nativeSearches.delete(hash(token));
         if (sessionDir && token) await unlink(sessionPath(token)).catch(error => { if (error.code !== 'ENOENT') throw error; });
-        return send(200, actionResponse('content:user:' + base.origin + '/msx/tv.json'), { 'Set-Cookie': cookie('', 0) });
+        return send(200, actionResponse('content:user:' + base.origin + '/msx/tv.json'), { 'Set-Cookie': cookie(req, '', 0) });
       }
       if (path === '/msx/access' && req.method === 'POST') {
         if (!env.TV_PROFILES_FILE) return send(200, actionResponse('error:IPTV пока не подключён'));
@@ -742,7 +764,7 @@ export function createServer(env = process.env) {
         await writeFile(sessionPath(token), JSON.stringify({ profile: identity(profile), expires: now + SESSION_AGE * 1000 }), { mode: 0o600, flag: 'wx' });
         const old = tokenFrom(req);
         if (old) await unlink(sessionPath(old)).catch(() => {});
-        return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(token, SESSION_AGE) });
+        return send(200, actionResponse('content:data', data), { 'Set-Cookie': cookie(req, token, SESSION_AGE) });
       }
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const category = /^\/msx\/category\/([a-f0-9]{32})$/.exec(path);
