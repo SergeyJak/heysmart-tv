@@ -37,14 +37,18 @@ async function stubMedia(page, failFirst=false) {
     });
     Object.defineProperty(proto,'currentTime',{writable:true,value:0});
     Object.defineProperty(proto,'paused',{get(){return !this.testMediaPlaying;}});
+    proto.removeAttribute=function(name){
+      Element.prototype.removeAttribute.call(this,name==='src'?'data-test-src':name);
+    };
     proto.play=function(){
+      this.testActiveSrc=this.src;
       if(++attempts===1&&failFirst)return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
       this.testMediaPlaying=true;
       this.dispatchEvent(new Event('play'));
       return Promise.resolve();
     };
     proto.pause=function(){this.testMediaPlaying=false;this.dispatchEvent(new Event('pause'));};
-    proto.load=function(){this.currentTime=0;this.removeAttribute('data-test-src');};
+    proto.load=function(){this.currentTime=0;this.testActiveSrc=this.src;};
   },failFirst);
 }
 
@@ -80,6 +84,12 @@ async function checkLegacyWebApi() {
   });
 }
 
+function lgBack(page) {
+  return page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{
+    keyCode:461,which:461,bubbles:true,cancelable:true
+  })));
+}
+
 async function checkHistoryBack() {
   await compatibilityPage(async(page,catalog,openPlayer)=>{
     await stubMedia(page);
@@ -94,9 +104,7 @@ async function checkHistoryBack() {
     await systemBack();
     await page.locator('#player-info').waitFor({state:'hidden'});
     assert.equal(await page.locator('#player').isVisible(),true);
-    await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{
-      keyCode:461,which:461,bubbles:true,cancelable:true
-    })));
+    await lgBack(page);
     await page.locator('#list .channel.active').getByText('Test Channel',{exact:true}).waitFor();
     await page.keyboard.press('Enter');
     await page.locator('#player').waitFor({state:'visible'});
@@ -104,12 +112,8 @@ async function checkHistoryBack() {
     await page.locator('#list .channel.active').getByText('Test Channel',{exact:true}).waitFor();
     await systemBack();
     await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
-    await page.keyboard.press('ArrowUp');
-    await page.locator('#list .channel.active').getByText('Избранное',{exact:true}).waitFor();
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowRight');
-    assert.equal(await page.locator('#exit-msx').evaluate(button=>button===document.activeElement),true);
-    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#exit-msx').count(),0);
+    await systemBack();
     await page.waitForURL(base+'/msx/home.json');
   });
 }
@@ -128,12 +132,28 @@ async function checkPlaybackRecovery() {
     await page.goto(base+'/msx/web-tv');
     await openPlayer();
     const retry=page.getByRole('button',{name:'Повторить',exact:true});
+    const video=page.locator('#video');
+    const activeSource=()=>video.evaluate(el=>el.testActiveSrc);
     await retry.waitFor();
+    assert.equal(await activeSource(),'');
     assert.equal(await retry.evaluate(button=>button===document.activeElement),true);
     await page.keyboard.press('Enter');
     await retry.waitFor({state:'hidden'});
     assert.equal(await page.locator('#player').isVisible(),true);
-    await page.clock.fastForward(8000);
+    // A live playlist can assign a start offset before it can play.
+    await video.evaluate(el=>{el.currentTime=20;el.dispatchEvent(new Event('timeupdate'));});
+    await page.clock.fastForward(40000);
+    assert.equal(await retry.isVisible(),false);
+    assert.equal(await activeSource(),base+'/sample.m3u8');
+    await page.clock.fastForward(21000);
+    await retry.waitFor();
+    assert.equal(await activeSource(),'');
+    await page.keyboard.press('Enter');
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await activeSource(),base+'/sample.m3u8');
+    await page.clock.fastForward(25000);
+    assert.equal(await retry.isVisible(),false);
+    await video.evaluate(el=>el.dispatchEvent(new Event('playing')));
     await page.locator('#video').evaluate(video=>{
       video.currentTime=1;
       video.dispatchEvent(new Event('timeupdate'));
@@ -147,6 +167,7 @@ async function checkPlaybackRecovery() {
     await page.clock.fastForward(9000);
     await retry.waitFor();
     const status=page.locator('#status');
+    assert.equal(await activeSource(),'');
     const timeoutMessage=await status.textContent();
     assert.match(timeoutMessage,/Поток не отвечает/);
     const favoriteResponse=page.waitForResponse(r=>r.url().includes('/msx/web-tv/favorite/'));
@@ -171,9 +192,10 @@ async function checkPlaybackRecovery() {
 }
 
 try {
-  const compatibility=await Promise.allSettled([checkLegacyWebApi(),checkHistoryBack(),checkPlaybackRecovery()]);
-  const failures=compatibility.filter(result=>result.status==='rejected').map(result=>result.reason);
-  if(failures.length)throw new AggregateError(failures,'LG compatibility checks failed');
+  await checkLegacyWebApi();
+  await checkHistoryBack();
+  // The player suspends its watchdog on hidden pages. Keep this page in the foreground.
+  await checkPlaybackRecovery();
 
   const page=await browser.newPage({viewport:{width:1280,height:720}});
   const errors=[];
@@ -387,7 +409,7 @@ try {
   assert.equal(await page.locator('#counter').innerText(),'0 / 0');
   await page.keyboard.press('Escape');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
-  assert.equal(await page.locator('#exit-msx').isVisible(),false);
+  assert.equal(await page.locator('#exit-msx').count(),0);
   await page.keyboard.press('ArrowUp');
   assert.equal(await page.locator('#search-open').evaluate(el=>document.activeElement===el),true);
   await page.keyboard.press('ArrowRight');
@@ -468,10 +490,10 @@ try {
   const launch=new URL(action.slice(5));
   await page.goto(base+launch.pathname+launch.search);
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
-  assert.equal(await page.locator('#exit-msx').isVisible(),true);
-  assert.equal(await page.locator('header button:visible').count(),2);
+  assert.equal(await page.locator('#exit-msx').count(),0);
+  assert.equal(await page.locator('header button:visible').count(),1);
   assert.equal(await page.locator('#search-open svg').count(),1);
-  await page.keyboard.press('Escape');
+  await lgBack(page);
   await page.waitForURL(base+'/msx/home.json');
   assert.deepEqual(errors,[]);
   console.log('Chromium: legacy API, LG Back, playback recovery, navigation, EPG and favorites passed');

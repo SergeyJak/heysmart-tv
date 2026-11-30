@@ -448,6 +448,7 @@ export function createServer(env = process.env) {
   const filmix = parseFilmixAction(env.FILMIX_ACTION || (env.FILMIX_URL ? 'link:' + env.FILMIX_URL : null));
   if (env.TV_PLAYLIST_FILE) throw new Error('Private playlists require TV_PROFILES_FILE; legacy public catalog disabled');
   if (env.TV_PROFILES_FILE && base.protocol !== 'https:') throw new Error('Private profiles require HTTPS');
+  const playerScript = webTvClientScript(env.TV_PLAYBACK_STARTUP_TIMEOUT_SECONDS);
   const sessionDir = env.TV_PROFILES_FILE ? env.TV_PROFILES_FILE + '.sessions' : null;
   const allowedOrigin = env.MSX_ORIGIN || 'https://msx.benzac.de';
   const hash = s => digest(s).toString('hex');
@@ -614,7 +615,7 @@ export function createServer(env = process.env) {
         res.writeHead(200,{'Content-Type':html?'text/html; charset=utf-8':css?'text/css; charset=utf-8':'application/javascript; charset=utf-8',
           'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
           'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
-        return res.end(html?webTvHtml:css?webTvCss:webTvClientScript());
+        return res.end(html?webTvHtml:css?webTvCss:playerScript);
       }
       const webInfo = /^\/msx\/web-tv\/(info|favorite)\/([a-f0-9]{32})$/.exec(path);
       if (webInfo) {
