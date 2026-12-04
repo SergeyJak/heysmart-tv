@@ -304,7 +304,7 @@ try {
   await page.keyboard.press('Enter');
   await page.locator('#heading').filter({hasText:'Избранное'}).waitFor();
   assert.equal(await page.locator('#counter').innerText(),'0 / 0');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowLeft');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(100);
@@ -389,8 +389,9 @@ try {
   await assertLayout('Channel 1');
   await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');await page.keyboard.press('ArrowDown');
   await assertLayout('★ Channel '+stopped);
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowLeft');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
+  await assertLayout('Cinema');
   await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(100);
   await page.keyboard.press('Enter');
@@ -477,14 +478,13 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#search-screen').waitFor({state:'visible'});
   assert.equal(await page.locator('#search-query').innerText(),'CHA');
-  await page.keyboard.press('Escape');
+  await moveToKey('results');await page.keyboard.press('Enter');
+  await page.locator('#heading').filter({hasText:'Поиск: CHA'}).waitFor();
+  await page.keyboard.press('ArrowLeft');
   await page.getByRole('heading',{name:'Категории',exact:true}).waitFor();
   await page.goto(base+'/msx/home.json');
   const launcher=await(await page.request.get(base+'/msx/home.json')).json();
-  assert.deepEqual(launcher.pages[0].items.map(i=>i.id),['tv','filmix','native-tv']);
-  const compatible=launcher.pages[0].items.find(i=>i.id==='native-tv').action;
-  assert.ok(compatible.startsWith('content:user:'));
-  assert.equal(new URL(compatible.slice('content:user:'.length)).pathname,'/msx/tv.json');
+  assert.deepEqual(launcher.pages[0].items.map(i=>i.id),['tv','filmix']);
   const action=launcher.pages[0].items.find(i=>i.id==='tv').action;
   assert.ok(action.startsWith('link:'));
   const launch=new URL(action.slice(5));
