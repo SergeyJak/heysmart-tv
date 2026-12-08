@@ -19,6 +19,37 @@ test('launcher has two tiles and retains the explicit native fallback', () => {
   assert.equal(tiles.find(x => x.id === 'tv').image, 'https://example.test/msx/art/tv.svg?v=8');
   assert.match(tiles.find(x => x.id === 'filmix').color, /^#[0-9A-F]{6}$/);
 });
+test('HTTPS launcher exposes only a static restricted Kino Lab, with rollback', async t => {
+  for (const [env, enabled] of [
+    [{PUBLIC_BASE_URL:'https://example.test'}, true],
+    [{PUBLIC_BASE_URL:'https://example.test', KINO_LAB_ENABLED:'0'}, false],
+    [{PUBLIC_BASE_URL:'http://example.test'}, false],
+  ]) {
+    const server = createServer({...env, FILMIX_ACTION:'menu:https://film.example.test/'});
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const items = (await (await fetch(base+'/msx/home.json')).json()).pages[0].items;
+    assert.deepEqual(items.map(i=>i.id), enabled ? ['tv','filmix','kino-lab'] : ['tv','filmix']);
+    assert.equal(items[0].action,'link:'+env.PUBLIC_BASE_URL+'/msx/web-tv?from=msx');
+    assert.equal(items[1].action,'menu:https://film.example.test/');
+    const response = await fetch(base+'/msx/kino-lab?v=1');
+    assert.equal(response.status, enabled ? 200 : 404);
+    if (!enabled) continue;
+    assert.equal(items[2].action,'link:https://example.test/msx/kino-lab');
+    assert.deepEqual(items.map(i=>i.layout),['0,1,4,4','4,1,4,4','8,1,4,4']);
+    assert.match(response.headers.get('content-type'), /text\/html/);
+    const csp=response.headers.get('content-security-policy');
+    assert.match(csp,/script-src 'sha256-/);
+    assert.match(csp,/connect-src https:\/\/storage.googleapis.com https:\/\/cwip-shaka-proxy.appspot.com;/);
+    assert.match(csp,/form-action 'none'/);
+    assert.match(await response.text(), /Widevine DRM/);
+    assert.equal((await fetch(base+'/msx/kino-lab',{method:'POST'})).status,405);
+    assert.equal((await fetch(base+'/msx/kino-lab',{method:'HEAD'})).status,200);
+    assert.equal((await fetch(base+'/msx/web-tv/catalog')).status,401);
+  }
+});
 test('parse M3U attributes, commas and skip unsafe protocols', () => {
   const list = parseM3u('#EXTM3U\r\n#EXTINF:-1 group-title="News, local",Channel, HD\r\nhttps://example.test/live.m3u8\r\n#EXTINF:-1,Bad\r\nfile:///tmp/test\r\n');
   assert.deepEqual(list, [{name:'Channel, HD',group:'News, local',url:'https://example.test/live.m3u8'}]);
@@ -242,10 +273,10 @@ test('remembered profile survives process restart and logout revokes it', async 
   assert.equal(saved.find(x=>x.id==='favorites').data.items[0].action,group.data.items[0].action);
   assert.ok(!saved.some(x=>x.id==='recent'));
   const privateHome=await (await fetch(base+'/msx/home.json',{headers:{Cookie:cookie}})).json();
-  assert.deepEqual(privateHome.pages[0].items.map(x=>x.id),['tv','filmix']);
+  assert.deepEqual(privateHome.pages[0].items.map(x=>x.id),['tv','filmix','kino-lab']);
   assert.ok(!JSON.stringify(privateHome).includes('/private/live.m3u8'));
   const publicHome=await (await fetch(base+'/msx/home.json')).json();
-  assert.deepEqual(publicHome.pages[0].items.map(x=>x.id),['tv','filmix']);
+  assert.deepEqual(publicHome.pages[0].items.map(x=>x.id),['tv','filmix','kino-lab']);
   assert.equal((await post(favoritePath,true)).status,200);
   assert.equal(JSON.parse(await get(cookie)).items.find(x=>x.id==='favorites').data.items[0].id,'empty');
   assert.ok(!(await get()).includes('/private/live.m3u8'));
