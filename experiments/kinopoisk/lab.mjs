@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 
 const start = {
   name: 'HeySmart TV | Kino Lab',
-  version: '0.1.0',
+  version: '0.1.1',
   parameter: 'menu:{PREFIX}{SERVER}/msx/menu.json',
 };
 const menu = {
@@ -29,7 +29,8 @@ const menu = {
       template: { type: 'separate', layout: '0,0,4,3', icon: 'msx-white-soft:movie', color: 'msx-glass' },
       items: [
         { title: 'Android TV', text: 'Открыть установленное официальное приложение', action: 'system:tvx:launch:ru.kinopoisk.tv' },
-        { title: 'Кинопоиск в браузере', text: 'Официальный сайт. Совместимость ТВ не подтверждена.', action: 'link:window:https://www.kinopoisk.ru/' },
+        { title: 'Кинопоиск внутри MSX', text: 'Эксперимент: официальный онлайн-кинотеатр без внешнего браузера.', action: 'link:https://hd.kinopoisk.ru/' },
+        { title: 'Кинопоиск в браузере', text: 'Официальный онлайн-кинотеатр для сравнения.', action: 'link:window:https://hd.kinopoisk.ru/' },
         { title: 'Доступность', text: 'Устройства и регионы. Латвия не входит в список стран просмотра.', action: 'link:window:https://www.yandex.ru/support/kinopoisk/ru/viewing/conditions' },
       ],
     },
@@ -48,7 +49,13 @@ export function createLabServer() {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD, OPTIONS' }).end(); return; }
-    const route = routes.get(req.url);
+    // MSX appends version and cache-busting parameters to descriptors.
+    // Accept only those parameters on descriptor routes; no proxy or dynamic URLs.
+    const [pathname, query] = (req.url || '').split(/\?(.*)/s, 2);
+    const params = new URLSearchParams(query);
+    const descriptor = pathname === '/msx/start.json' || pathname === '/msx/menu.json';
+    const allowed = query === undefined || (descriptor && [...params.keys()].every(key => key === 'v' || key === 't'));
+    const route = allowed ? routes.get(pathname) : undefined;
     const body = JSON.stringify(route ?? { error: 'Not found' });
     res.writeHead(route ? 200 : 404);
     res.end(req.method === 'HEAD' ? undefined : body);

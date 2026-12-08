@@ -17,11 +17,17 @@ test('isolated launcher serves only static public descriptors and health', async
   const menu = await (await fetch(base + '/msx/menu.json')).json();
   assert.deepEqual(menu.menu[0].data.items.map(item => item.action), [
     'system:tvx:launch:ru.kinopoisk.tv',
-    'link:window:https://www.kinopoisk.ru/',
+    'link:https://hd.kinopoisk.ru/',
+    'link:window:https://hd.kinopoisk.ru/',
     'link:window:https://www.yandex.ru/support/kinopoisk/ru/viewing/conditions',
   ]);
+  for (const [path, expected] of [['/msx/start.json', await (await fetch(base + '/msx/start.json')).json()], ['/msx/menu.json', menu]]) {
+    const response = await fetch(base + path + '?v=0.1.165&t=1796756835785');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), expected);
+  }
   assert.deepEqual(await (await fetch(base + '/health')).json(), { ok: true, service: 'kinopoisk-lab' });
-  for (const path of ['/channels.m3u', '/epg.xml.gz', '/msx/tv.json', '/msx/admin/', '/proxy', '/msx/menu.json?url=https://example.com']) {
+  for (const path of ['/channels.m3u', '/epg.xml.gz', '/msx/tv.json', '/msx/admin/', '/proxy', '/msx/menu.json?url=https://example.com', '/msx/menu.json?v=0.1.165&url=https://example.com', '/channels.m3u?v=0.1.165&t=1796756835785']) {
     assert.equal((await fetch(base + path)).status, 404);
   }
   assert.equal((await fetch(base + '/msx/menu.json', { method: 'POST' })).status, 405);
