@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kino Lab | Плеер</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10141c;color:#f1f5f9;font:24px Arial,sans-serif}
+main{padding:3vh 4vw}h1{font-size:36px;margin:0 0 12px;color:#99f6e4}
+p{margin:8px 0;color:#b8c5d5}video{display:block;width:100%;height:50vh;background:#000;object-fit:contain}
+.buttons{display:flex;margin:14px 0;flex-wrap:wrap}button{background:#263449;color:white;border:3px solid transparent;border-radius:12px;padding:12px 18px;font:inherit;margin:5px;cursor:pointer}
+button:focus{border-color:#5eead4;background:#115e59;outline:0}button:disabled{opacity:.5}
+#status{min-height:2em;color:#e3eaf3;word-wrap:break-word}#info,#progress{font-size:20px}
+</style></head>
+<body><main><h1>Kino Lab | Тест плеера</h1>
+<video id="video" playsinline preload="none"></video>
+<div class="buttons" id="buttons">
+<button id="mp4">MP4</button><button id="dash">DASH</button><button id="drm">Widevine DRM</button>
+<button id="toggle">Пауза / Play</button><button id="backward">−10 сек</button><button id="forward">+10 сек</button><button id="stop">Стоп</button>
+</div><p id="status" role="status">Выберите тест стрелками и OK.</p>
+<p id="progress">00:00</p><p id="info"></p>
+<p>← → выбор · OK действие · ↑ ↓ переключение · Back после остановки: возврат в MSX</p>
+<p>Только открытые демонстрационные материалы. Без учётных данных Кинопоиска.</p></main>
+<script>
+(function(){
+'use strict';
+var video=document.getElementById('video'),status=document.getElementById('status'),info=document.getElementById('info');
+var buttons=Array.prototype.slice.call(document.querySelectorAll('button')), player=null, busy=false, active=false, mode='', library=null;
+var clearMp4='https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+var clearDash='https://storage.googleapis.com/shaka-demo-assets/angel-one/dash.mpd';
+var drmDash='https://storage.googleapis.com/shaka-demo-assets/sintel-widevine/dash.mpd';
+var license='https://cwip-shaka-proxy.appspot.com/no_auth';
+function say(s){status.textContent=s;}
+function capabilities(){info.textContent='HTTPS/secure context: '+(window.isSecureContext===true?'да':'нет')+' | MSE: '+(window.MediaSource?'да':'нет')+' | EME: '+(navigator.requestMediaKeySystemAccess?'да':'нет');}
+function errorText(e){return e && (e.code || e.message || e.name) || 'неизвестно';}
+function lock(value){busy=value;}
+function release(){
+ active=false; mode=''; video.pause();
+ var old=player;player=null;
+ return Promise.resolve(old?old.destroy():null).then(function(){video.removeAttribute('src');video.load();});
+}
+function getShaka(){
+ if(window.shaka)return Promise.resolve(window.shaka);
+ if(!library)library=new Promise(function(resolve,reject){
+  var s=document.createElement('script');s.src='https://ajax.googleapis.com/ajax/libs/shaka-player/4.12.18/shaka-player.compiled.js';
+  s.onload=function(){if(window.shaka)resolve(window.shaka);else reject(new Error('Shaka unavailable'));};
+  s.onerror=function(){reject(new Error('Shaka CDN unavailable'));};document.head.appendChild(s);
+ }).catch(function(e){library=null;throw e;});
+ return library;
+}
+function play(){
+ var result=video.play();return Promise.resolve(result);
+}
+function start(kind){
+ if(busy)return;
+ if(kind==='drm' && (!window.isSecureContext || !navigator.requestMediaKeySystemAccess)){
+  say('DRM не проверен: необходим HTTPS и доступный EME. HTTP LAN не доказывает отсутствие DRM.');return;
+ }
+ lock(true);say('Загрузка '+kind+'…');
+ release().then(function(){
+  active=true;mode=kind;
+  if(kind==='mp4'){video.src=clearMp4;return play();}
+  return getShaka().then(function(shaka){
+   shaka.polyfill.installAll();
+   if(!shaka.Player.isBrowserSupported())throw new Error('Shaka/MSE не поддерживается');
+   player=new shaka.Player();
+   player.addEventListener('error',function(event){if(active)say('Shaka ошибка: '+errorText(event.detail));});
+   return player.attach(video).then(function(){
+    if(kind==='drm')player.configure({drm:{servers:{'com.widevine.alpha':license}}});
+    return player.load(kind==='drm'?drmDash:clearDash);
+   }).then(play);
+  });
+ }).then(function(){say(kind+' — воспроизведение. Проверьте картинку и звук.');})
+ .catch(function(e){var msg=errorText(e);return release().catch(function(){}).then(function(){say(kind+' — ошибка: '+msg);});})
+ .then(function(){lock(false);});
+}
+function stop(){if(busy)return;lock(true);release().then(function(){say('Остановлено. Выберите другой тест.');},function(e){say('Ошибка остановки: '+errorText(e));}).then(function(){lock(false);});}
+function toggle(){if(!active||busy)return;if(video.paused)play().catch(function(e){say('Play: '+errorText(e));});else video.pause();}
+function seek(n){if(active&&!busy&&isFinite(video.duration))video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+n));}
+document.getElementById('mp4').onclick=function(){start('mp4');};
+document.getElementById('dash').onclick=function(){start('dash');};
+document.getElementById('drm').onclick=function(){start('drm');};
+document.getElementById('toggle').onclick=toggle;
+document.getElementById('backward').onclick=function(){seek(-10);};
+document.getElementById('forward').onclick=function(){seek(10);};
+document.getElementById('stop').onclick=stop;
+document.addEventListener('keydown',function(e){
+ var k=e.keyCode,i=buttons.indexOf(document.activeElement);
+ if(k===37||k===38||k===39||k===40){e.preventDefault();buttons[(i<0?0:(i+(k===37||k===38?-1:1)+buttons.length)%buttons.length)].focus();}
+ else if(k===13){e.preventDefault();(i<0?buttons[0]:buttons[i]).click();}
+ else if(k===415||k===19||k===10252){e.preventDefault();toggle();}
+ else if(k===412||k===417){e.preventDefault();seek(k===412?-10:10);}
+ else if(k===413){e.preventDefault();stop();}
+ else if((k===10009||k===461||k===8||k===27)&&active&&!busy){e.preventDefault();stop();}
+});
+video.addEventListener('timeupdate',function(){
+ var t=Math.floor(video.currentTime||0),s=t%60;
+ document.getElementById('progress').textContent=mode+' | '+Math.floor(t/60)+':'+(s<10?'0':'')+s+' | '+video.videoWidth+'×'+video.videoHeight;
+});
+video.addEventListener('error',function(){if(active&&video.error)say('Media error: '+video.error.code);});
+window.addEventListener('pagehide',function(){video.pause();if(player)player.destroy().catch(function(){});video.removeAttribute('src');video.load();});
+capabilities();buttons[0].focus();
+})();
+</script></body></html>
