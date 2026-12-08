@@ -17,10 +17,11 @@ import { pathToFileURL } from 'node:url';
 
 const start = {
   name: 'HeySmart TV | Kino Lab',
-  version: '0.2.0',
+  version: '0.2.1',
   parameter: 'menu:{PREFIX}{SERVER}/msx/menu.json',
 };
-const menu = {
+function makeMenu(origin) {
+  return {
   headline: 'Кинопоиск | Эксперимент',
   menu: [{
     icon: 'movie',
@@ -29,7 +30,7 @@ const menu = {
       type: 'pages',
       template: { type: 'separate', layout: '0,0,4,3', icon: 'msx-white-soft:movie', color: 'msx-glass' },
       items: [
-        { title: 'Наш тестовый плеер', text: 'MP4, DASH, Widevine. Управление пультом.', action: 'link:{PREFIX}{SERVER}/msx/player.html' },
+        { title: 'Наш тестовый плеер', text: 'MP4, DASH, Widevine. Управление пультом.', action: 'link:' + origin + '/msx/player.html' },
         { title: 'Android TV', text: 'Открыть установленное официальное приложение', action: 'system:tvx:launch:ru.kinopoisk.tv' },
         { title: 'Кинопоиск внутри MSX', text: 'Эксперимент: официальный онлайн-кинотеатр без внешнего браузера.', action: 'link:https://hd.kinopoisk.ru/' },
         { title: 'Кинопоиск в браузере', text: 'Официальный онлайн-кинотеатр для сравнения.', action: 'link:window:https://hd.kinopoisk.ru/' },
@@ -37,11 +38,12 @@ const menu = {
       ],
     },
   }],
-};
+  };
+}
 export function createLabServer() {
   const playerHtml = readFileSync(new URL('./player.html', import.meta.url), 'utf8');
   const routes = new Map([
-    ['/msx/start.json', start], ['/msx/menu.json', menu],
+    ['/msx/start.json', start],
     ['/health', { ok: true, service: 'kinopoisk-lab' }],
   ]);
   return createServer((req, res) => {
@@ -65,7 +67,12 @@ export function createLabServer() {
       res.end(req.method === 'HEAD' ? undefined : playerHtml);
       return;
     }
-    const route = allowed ? routes.get(pathname) : undefined;
+    // Only the start object's parameter supports MSX placeholders.
+    // Use the actual bound connection address, never an untrusted Host header.
+    const host = req.socket.localAddress;
+    const port = req.socket.localPort;
+    const origin = 'http://' + (isIP(host) === 6 ? '[' + host + ']' : host) + ':' + port;
+    const route = allowed ? (pathname === '/msx/menu.json' ? makeMenu(origin) : routes.get(pathname)) : undefined;
     const body = JSON.stringify(route ?? { error: 'Not found' });
     res.writeHead(route ? 200 : 404);
     res.end(req.method === 'HEAD' ? undefined : body);
