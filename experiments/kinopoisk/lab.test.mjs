@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createLabServer } from './lab.mjs';
+
+test('isolated launcher serves only static public descriptors and health', async (t) => {
+  const server = createLabServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const start = await fetch(base + '/msx/start.json');
+  assert.equal(start.status, 200);
+  assert.equal(start.headers.get('access-control-allow-origin'), '*');
+  assert.equal((await start.json()).parameter, 'menu:{PREFIX}{SERVER}/msx/menu.json');
+  const menu = await (await fetch(base + '/msx/menu.json')).json();
+  assert.deepEqual(menu.menu[0].data.items.map(item => item.action), [
+    'system:tvx:launch:ru.kinopoisk.tv',
+    'link:window:https://www.kinopoisk.ru/',
+    'link:window:https://www.yandex.ru/support/kinopoisk/ru/viewing/conditions',
+  ]);
+  assert.deepEqual(await (await fetch(base + '/health')).json(), { ok: true, service: 'kinopoisk-lab' });
+  for (const path of ['/channels.m3u', '/epg.xml.gz', '/msx/tv.json', '/msx/admin/', '/proxy', '/msx/menu.json?url=https://example.com']) {
+    assert.equal((await fetch(base + path)).status, 404);
+  }
+  assert.equal((await fetch(base + '/msx/menu.json', { method: 'POST' })).status, 405);
+  const head = await fetch(base + '/msx/menu.json', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await fetch(base + '/msx/menu.json', { method: 'OPTIONS' })).status, 204);
+});
