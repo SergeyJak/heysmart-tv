@@ -122,3 +122,7 @@ Set `"playbackDevice": "sergey"` only on the Sergey entry in private profiles.js
 
 ### Samsung playback comparison
 The launcher shows only Television and Filmix. The compatible native player is still available via `TV_NATIVE_FALLBACK=1` or the existing authenticated `/msx/tv.json` endpoint. No gateway configuration, EPG, authentication or stream transcoding changes.
+
+
+### Kino Lab (HTTPS experiment)
+The HTTPS launcher adds a third card, Кинопоиск (Эксперимент · DRM), opening `/msx/kino-lab`. It serves the fixed demo page; streams and license requests go directly from the TV to public sample hosts. No Kinopoisk credentials, media proxy or IPTV changes. The page has a restricted CSP and pinned Shaka CDN version; physical TV compatibility, DRM availability and browser CSP support still need testing. It is not a separate origin. The card and endpoint are disabled on HTTP or when `KINO_LAB_ENABLED=0`. Only restart `heysmart-tv.service` to activate a deployment or rollback; do not restart `iptv-gateway`, `iptv-admin`, or Caddy. Existing streams are independent of the launcher; a launcher restart can briefly interrupt UI/API requests, so deploy between active viewing sessions if possible. No Caddy or DNS changes are needed if the existing `/msx/*` HTTPS route is configured.
