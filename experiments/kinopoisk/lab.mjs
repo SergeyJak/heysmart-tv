@@ -12,11 +12,12 @@
 // Latvia is not listed as a subscription playback region. No bypass is attempted.
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const start = {
   name: 'HeySmart TV | Kino Lab',
-  version: '0.1.1',
+  version: '0.2.0',
   parameter: 'menu:{PREFIX}{SERVER}/msx/menu.json',
 };
 const menu = {
@@ -28,6 +29,7 @@ const menu = {
       type: 'pages',
       template: { type: 'separate', layout: '0,0,4,3', icon: 'msx-white-soft:movie', color: 'msx-glass' },
       items: [
+        { title: 'Наш тестовый плеер', text: 'MP4, DASH, Widevine. Управление пультом.', action: 'link:{PREFIX}{SERVER}/msx/player.html' },
         { title: 'Android TV', text: 'Открыть установленное официальное приложение', action: 'system:tvx:launch:ru.kinopoisk.tv' },
         { title: 'Кинопоиск внутри MSX', text: 'Эксперимент: официальный онлайн-кинотеатр без внешнего браузера.', action: 'link:https://hd.kinopoisk.ru/' },
         { title: 'Кинопоиск в браузере', text: 'Официальный онлайн-кинотеатр для сравнения.', action: 'link:window:https://hd.kinopoisk.ru/' },
@@ -37,6 +39,7 @@ const menu = {
   }],
 };
 export function createLabServer() {
+  const playerHtml = readFileSync(new URL('./player.html', import.meta.url), 'utf8');
   const routes = new Map([
     ['/msx/start.json', start], ['/msx/menu.json', menu],
     ['/health', { ok: true, service: 'kinopoisk-lab' }],
@@ -55,6 +58,13 @@ export function createLabServer() {
     const params = new URLSearchParams(query);
     const descriptor = pathname === '/msx/start.json' || pathname === '/msx/menu.json';
     const allowed = query === undefined || (descriptor && [...params.keys()].every(key => key === 'v' || key === 't'));
+    if (pathname === '/msx/player.html' && (query === undefined || [...params.keys()].every(key => key === 'v' || key === 't'))) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.writeHead(200);
+      res.end(req.method === 'HEAD' ? undefined : playerHtml);
+      return;
+    }
     const route = allowed ? routes.get(pathname) : undefined;
     const body = JSON.stringify(route ?? { error: 'Not found' });
     res.writeHead(route ? 200 : 404);

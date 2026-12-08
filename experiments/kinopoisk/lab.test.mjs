@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Script } from 'node:vm';
 import { createLabServer } from './lab.mjs';
 
 test('isolated launcher serves only static public descriptors and health', async (t) => {
@@ -16,6 +17,7 @@ test('isolated launcher serves only static public descriptors and health', async
   assert.equal((await start.json()).parameter, 'menu:{PREFIX}{SERVER}/msx/menu.json');
   const menu = await (await fetch(base + '/msx/menu.json')).json();
   assert.deepEqual(menu.menu[0].data.items.map(item => item.action), [
+    'link:{PREFIX}{SERVER}/msx/player.html',
     'system:tvx:launch:ru.kinopoisk.tv',
     'link:https://hd.kinopoisk.ru/',
     'link:window:https://hd.kinopoisk.ru/',
@@ -31,6 +33,17 @@ test('isolated launcher serves only static public descriptors and health', async
     assert.equal((await fetch(base + path)).status, 404);
   }
   assert.equal((await fetch(base + '/msx/menu.json', { method: 'POST' })).status, 405);
+  const page = await fetch(base + '/msx/player.html?v=0.1.165&t=1');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  const html = await page.text();
+  for (const id of ['mp4', 'dash', 'drm', 'toggle', 'backward', 'forward', 'stop']) assert.ok(html.includes('id="' + id + '"'));
+  assert.doesNotThrow(() => new Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+  assert.equal((await fetch(base + '/msx/player.html?url=https://example.com')).status, 404);
+  assert.equal((await fetch(base + '/msx/player.html', { method: 'POST' })).status, 405);
+  const playerHead = await fetch(base + '/msx/player.html', { method: 'HEAD' });
+  assert.equal(playerHead.status, 200);
+  assert.equal(await playerHead.text(), '');
   const head = await fetch(base + '/msx/menu.json', { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
