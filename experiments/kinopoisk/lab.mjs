@@ -48,7 +48,13 @@ export function createLabServer() {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD, OPTIONS' }).end(); return; }
-    const route = routes.get(req.url);
+    // MSX appends version and cache-busting parameters to descriptors.
+    // Accept only those parameters on descriptor routes; no proxy or dynamic URLs.
+    const [pathname, query] = (req.url || '').split(/\?(.*)/s, 2);
+    const params = new URLSearchParams(query);
+    const descriptor = pathname === '/msx/start.json' || pathname === '/msx/menu.json';
+    const allowed = query === undefined || (descriptor && [...params.keys()].every(key => key === 'v' || key === 't'));
+    const route = allowed ? routes.get(pathname) : undefined;
     const body = JSON.stringify(route ?? { error: 'Not found' });
     res.writeHead(route ? 200 : 404);
     res.end(req.method === 'HEAD' ? undefined : body);
