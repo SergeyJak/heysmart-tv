@@ -17,7 +17,7 @@ test('isolated launcher serves only static public descriptors and health', async
   assert.equal((await start.json()).parameter, 'menu:{PREFIX}{SERVER}/msx/menu.json');
   const menu = await (await fetch(base + '/msx/menu.json')).json();
   assert.deepEqual(menu.menu[0].data.items.map(item => item.action), [
-    'link:{PREFIX}{SERVER}/msx/player.html',
+    'link:' + base + '/msx/player.html',
     'system:tvx:launch:ru.kinopoisk.tv',
     'link:https://hd.kinopoisk.ru/',
     'link:window:https://hd.kinopoisk.ru/',
@@ -33,7 +33,11 @@ test('isolated launcher serves only static public descriptors and health', async
     assert.equal((await fetch(base + path)).status, 404);
   }
   assert.equal((await fetch(base + '/msx/menu.json', { method: 'POST' })).status, 405);
-  const page = await fetch(base + '/msx/player.html?v=0.1.165&t=1');
+  const playerAction = menu.menu[0].data.items[0].action;
+  assert.ok(!playerAction.includes('{'));
+  const forgedHostMenu = await (await fetch(base + '/msx/menu.json', { headers: { Host: 'example.com' } })).json();
+  assert.equal(forgedHostMenu.menu[0].data.items[0].action, playerAction);
+  const page = await fetch(playerAction.slice('link:'.length) + '?v=0.1.165&t=1');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
   const html = await page.text();
