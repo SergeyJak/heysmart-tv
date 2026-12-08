@@ -17,7 +17,8 @@ test('isolated launcher serves only static public descriptors and health', async
   const menu = await (await fetch(base + '/msx/menu.json')).json();
   assert.deepEqual(menu.menu[0].data.items.map(item => item.action), [
     'system:tvx:launch:ru.kinopoisk.tv',
-    'link:window:https://www.kinopoisk.ru/',
+    'link:https://hd.kinopoisk.ru/',
+    'link:window:https://hd.kinopoisk.ru/',
     'link:window:https://www.yandex.ru/support/kinopoisk/ru/viewing/conditions',
   ]);
   for (const [path, expected] of [['/msx/start.json', await (await fetch(base + '/msx/start.json')).json()], ['/msx/menu.json', menu]]) {
