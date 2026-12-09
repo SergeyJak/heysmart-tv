@@ -34,16 +34,14 @@ function artwork(name) {
 const card = (id, layout, title, color, action, extra = {}) =>
   ({ id, type: 'default', layout, title, round: true, color, action, ...extra });
 
-export function home(base, filmixAction, nativeFallback = false, kinoLab = false) {
+export function home(base, filmixAction, nativeFallback = false) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
     ...browseScreen(base), cache: false,
     pages: [{ items: [
-      card('tv', kinoLab ? '0,1,4,4' : '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
+      card('tv', '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
-      card('filmix', kinoLab ? '4,1,4,4' : '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' }),
-      ...(kinoLab ? [card('kino-lab', '8,1,4,4', 'Кинопоиск', '#35231D', 'link:' + base + '/msx/kino-lab',
-        { icon: 'movie', titleFooter: 'Эксперимент · DRM' })] : [])
+      card('filmix', '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
+        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' })
     ] }] };
 }
 
@@ -445,7 +443,7 @@ export function createServer(env = process.env) {
   const base = new URL(env.PUBLIC_BASE_URL || 'http://127.0.0.1:' + (env.PORT || 8080));
   if (!['http:', 'https:'].includes(base.protocol) || base.pathname !== '/' || base.username || base.password || base.search || base.hash)
     throw new Error('PUBLIC_BASE_URL must be an HTTP(S) origin');
-  const kinoLab = base.protocol === 'https:' && env.KINO_LAB_ENABLED !== '0';
+  const kinoLab = base.protocol === 'https:' && env.KINO_LAB_ENABLED === '1';
   const filmix = parseFilmixAction(env.FILMIX_ACTION || (env.FILMIX_URL ? 'link:' + env.FILMIX_URL : null));
   if (env.TV_PLAYLIST_FILE) throw new Error('Private playlists require TV_PROFILES_FILE; legacy public catalog disabled');
   if (env.TV_PROFILES_FILE && base.protocol !== 'https:') throw new Error('Private profiles require HTTPS');
@@ -825,7 +823,7 @@ export function createServer(env = process.env) {
       switch (path) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
-        case '/msx/home.json': return send(200,home(base.origin,filmix,env.TV_NATIVE_FALLBACK === '1',kinoLab));
+        case '/msx/home.json': return send(200,home(base.origin,filmix,env.TV_NATIVE_FALLBACK === '1'));
         case '/msx/search/ui': {
           const profile=await getSession(req);
           if (!profile) return send(200,accessPage(base.origin,Boolean(env.TV_PROFILES_FILE)));
