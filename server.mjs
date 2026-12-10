@@ -12,6 +12,8 @@ import { channelScrollPlugin } from './channel-scroll.mjs';
 
 import { webTvHtml, webTvCss, webTvClientScript } from './web-tv.mjs';
 
+import { createCinemaCatalog, cinemaAssets, cinemaCsp } from './cinema.mjs';
+
 const VERSION = '0.9.2';
 const RECENT_MAX = 5000;
 const SEARCH_TTL = 10 * 60 * 1000;
@@ -34,14 +36,16 @@ function artwork(name) {
 const card = (id, layout, title, color, action, extra = {}) =>
   ({ id, type: 'default', layout, title, round: true, color, action, ...extra });
 
-export function home(base, filmixAction, nativeFallback = false) {
+export function home(base, filmixAction, nativeFallback = false, cinema = false) {
   return { type: 'pages', headline: 'HeySmart TV', extension: 'Рига · ' + clock.format(Date.now()),
     ...browseScreen(base), cache: false,
     pages: [{ items: [
-      card('tv', '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
+      card('tv', cinema ? '0,1,4,4' : '0,1,6,4', 'Телевидение', '#112A32', nativeFallback ? 'content:user:' + base + '/msx/tv.json' : 'link:' + base + '/msx/web-tv?from=msx',
         { image: base + '/msx/art/tv.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Прямой эфир', focus: true }),
-      card('filmix', '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
-        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' })
+      card('filmix', cinema ? '4,1,4,4' : '6,1,6,4', 'Filmix', '#252039', filmixAction || 'info:Filmix пока не подключён',
+        { image: base + '/msx/art/filmix.svg?v=8', imageFiller: 'cover', imageOverlay: 1, titleFooter: 'Фильмы и сериалы' }),
+      ...(cinema ? [card('cinema', '8,1,4,4', 'Киноафиша', '#20304E', 'link:' + base + '/msx/cinema?from=msx',
+        {icon:'movie',titleFooter:'Что посмотреть'})] : [])
     ] }] };
 }
 
@@ -439,11 +443,13 @@ async function readCode(req) {
   try { return JSON.parse(raw)?.code; } catch { return new URLSearchParams(raw).get('code'); }
 }
 
-export function createServer(env = process.env) {
+export function createServer(env = process.env, {cinemaFetch} = {}) {
   const base = new URL(env.PUBLIC_BASE_URL || 'http://127.0.0.1:' + (env.PORT || 8080));
   if (!['http:', 'https:'].includes(base.protocol) || base.pathname !== '/' || base.username || base.password || base.search || base.hash)
     throw new Error('PUBLIC_BASE_URL must be an HTTP(S) origin');
   const kinoLab = base.protocol === 'https:' && env.KINO_LAB_ENABLED === '1';
+  const cinemaToken = (env.TMDB_READ_TOKEN || '').trim();
+  const cinema = base.protocol === 'https:' && cinemaToken ? createCinemaCatalog(cinemaToken,cinemaFetch) : null;
   const filmix = parseFilmixAction(env.FILMIX_ACTION || (env.FILMIX_URL ? 'link:' + env.FILMIX_URL : null));
   if (env.TV_PLAYLIST_FILE) throw new Error('Private playlists require TV_PROFILES_FILE; legacy public catalog disabled');
   if (env.TV_PROFILES_FILE && base.protocol !== 'https:') throw new Error('Private profiles require HTTPS');
@@ -606,6 +612,20 @@ export function createServer(env = process.env) {
       if (req.method === 'OPTIONS' && path.startsWith('/msx/')) {
         res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' });
         return res.end();
+      }
+      if (path === '/msx/cinema/catalog' || cinemaAssets.has(path)) {
+        if (!cinema) return send(404,{error:'Not found'});
+        if (req.method !== 'GET' && req.method !== 'HEAD') return send(405,{error:'Method not allowed'},{Allow:'GET, HEAD'});
+        if (path === '/msx/cinema/catalog') {
+          if (req.method === 'HEAD') return send(200,null);
+          const data = await cinema();
+          return data ? send(200,data) : send(503,{error:'Catalog unavailable'},{'Retry-After':'300'});
+        }
+        const [name,type] = cinemaAssets.get(path);
+        const body = await readFile(new URL('./cinema/' + name, import.meta.url));
+        res.writeHead(200, {...headers,'Content-Type': type + '; charset=utf-8',
+          'Content-Security-Policy':cinemaCsp,'Referrer-Policy':'no-referrer'});
+        return res.end(req.method === 'HEAD' ? undefined : body);
       }
       if (path === '/msx/kino-lab') {
         if (!kinoLab) return send(404, {error:'Not found'});
@@ -823,7 +843,7 @@ export function createServer(env = process.env) {
       switch (path) {
         case '/health': return send(200, { ok: true, version: VERSION });
         case '/msx/start.json': return send(200, { name: 'HeySmart TV', version: VERSION, parameter: 'content:' + base.origin + '/msx/home.json' });
-        case '/msx/home.json': return send(200,home(base.origin,filmix,env.TV_NATIVE_FALLBACK === '1'));
+        case '/msx/home.json': return send(200,home(base.origin,filmix,env.TV_NATIVE_FALLBACK === '1',Boolean(cinema)));
         case '/msx/search/ui': {
           const profile=await getSession(req);
           if (!profile) return send(200,accessPage(base.origin,Boolean(env.TV_PROFILES_FILE)));

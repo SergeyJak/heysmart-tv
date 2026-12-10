@@ -126,3 +126,23 @@ The launcher shows only Television and Filmix. The compatible native player is s
 
 ### Kino Lab (standalone HTTPS experiment)
 The MSX launcher shows only Television and Filmix. The standalone DRM demo at `/msx/kino-lab` is disabled by default; to run it in a test environment, set `KINO_LAB_ENABLED=1` and use an HTTPS public base URL. This does not add a launcher tile. The demo plays public sample media directly from sample hosts and does not use Kinopoisk credentials or proxy media. No changes to the IPTV gateway or Caddy are required.
+
+### Киноафиша (Cinema)
+On an HTTPS launcher, set the server-side TMDB API Read Access Token in the
+`TMDB_READ_TOKEN` environment variable to show the separate cinema tile. Do not
+put this token in a URL, a GitHub file, chat, or client code. Without the token,
+the launcher remains a two-tile menu. This uses TMDB's weekly movie and series
+trends plus popular films with a primary release date in the past 60 days.
+Rankings and recent releases do **not** imply streaming availability in Latvia
+or in Filmix. No playback, private profile data or Filmix searches are used.
+See [TMDB attribution and API terms](https://developer.themoviedb.org/docs/faq).
+This configuration is for non-commercial use; commercial use requires the
+appropriate TMDB licence.
+
+The launcher fetches the three feeds together on demand, coalesces concurrent
+requests, caches results for six hours and retains a readable snapshot for
+up to 48 hours after a provider failure. The browser only receives the display
+fields. Arrow keys move the focus; OK opens the film card, and Back returns
+to the same tile. Verify MSX focus/Back on physical TVs before rollout.
+After changing configuration or deploying, restart only `heysmart-tv.service`
+when convenient. Do not restart IPTV, Caddy, or change Filmix configuration.
