@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Киноафиша | HeySmart TV</title><link rel="stylesheet" href="/msx/cinema/ui.css">
+<script src="/msx/cinema/ui.js" defer></script></head>
+<body><header><span class="brand">HeySmart TV</span><h1>Киноафиша</h1></header>
+<main><section id="browse" aria-label="Подборки"><p id="status" role="status">Загружаем подборки…</p>
+<button id="retry" hidden>Обновить</button><div id="rows"></div></section>
+<aside id="detail" aria-label="Карточка" aria-labelledby="title" tabindex="-1" hidden>
+<img id="backdrop" alt="" hidden><h2 id="title"></h2><p id="meta"></p><p id="description"></p>
+<button id="close" type="button">К подборкам</button></aside>
+</main><footer><div id="keys">← ↑ ↓ → Выбор · OK Детали · Назад Выход</div>
+<small aria-label="Об афише">
+<a id="credit" href="https://www.themoviedb.org/" rel="noreferrer" tabindex="-1"><img alt="TMDB" src="/msx/cinema/tmdb.svg"></a>
+<span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+</small></footer></body></html>
