@@ -53,8 +53,8 @@ test('an uncertain browser failure pauses new provider calls without labelling i
   const dir=await temp(t);let now=1000;
   const a=createProviderCooldown(dir,{now:()=>now}),b=createProviderCooldown(dir,{now:()=>now});
   await a.recordMediaFailure();
-  await assert.rejects(b.run(()=>assert.fail('upstream call')),{status:429,retryAfter:36000});
-  now+=36000000;
+  await assert.rejects(b.run(()=>assert.fail('upstream call')),{status:503,retryAfter:30});
+  now+=30000;
   assert.equal(await b.run(()=>42),42);
 });
 
@@ -71,4 +71,13 @@ test('invalid saved cooldown fails closed',async t=>{
   const dir=await temp(t);
   await writeFile(join(dir,'cooldown.json'),'broken');
   await assert.rejects(createProviderCooldown(dir).run(()=>assert.fail('upstream call')));
+});
+
+test('short local throttle never shortens a confirmed provider deadline',async t=>{
+  const dir=await temp(t);let now=1000;
+  const provider=createProviderCooldown(dir,{now:()=>now});
+  await assert.rejects(provider.run(async()=>{throw Object.assign(Error('limited'),{status:429,retryAfter:36000});}),{status:429,retryAfter:36000});
+  assert.equal(await provider.recordMediaFailure(),30);
+  now+=30000;
+  await assert.rejects(provider.run(()=>assert.fail('upstream call')),{status:429,retryAfter:35970});
 });
