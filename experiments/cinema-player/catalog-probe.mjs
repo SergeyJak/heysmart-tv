@@ -37,14 +37,16 @@ async function boundedXml(response){
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
   return new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
 }
+export async function requestPortalXml(link,deviceId,fetcher=fetch){
+  const target=portalPageUrl(link,deviceId);
+  let response;
+  try{response=await fetcher(target,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'text/xml, application/xml'}});}
+  catch{throw new Error('Portal request failed; no URL logged');}
+  const xml=await boundedXml(response);
+  return {xml,doc:readFxmlXml(xml,{repairBareAmpersands:true})};
+}
 export function createCatalogProbe(deviceId,fetcher=fetch){
-  async function get(link){
-    const target=portalPageUrl(link,deviceId);
-    let response;
-    try{response=await fetcher(target,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'text/xml, application/xml'}});}
-    catch{throw new Error('Portal request failed; no URL logged');}
-    return readFxmlXml(await boundedXml(response),{repairBareAmpersands:true});
-  }
+  async function get(link){return (await requestPortalXml(link,deviceId,fetcher)).doc;}
   async function home(sessionXml){
     const doc=readFxmlXml(sessionXml);
     if(doc.channels.length!==1||doc.channels[0].title!=='Каталог'||!doc.channels[0].playlist_url)throw new Error('Expected activated catalog entry');
