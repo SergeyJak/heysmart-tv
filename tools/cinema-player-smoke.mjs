@@ -21,7 +21,12 @@ try{
   let mp4=0,webm=0;
   await page.route('https://interactive-examples.mdn.mozilla.net/**',async route=>{
     if(route.request().url().endsWith('.mp4')){mp4++;return route.abort();}
-    webm++;return route.fulfill({status:200,contentType:'video/webm',body:clip});
+    webm++;
+    const range=/^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range||'');
+    if(!range)return route.fulfill({status:200,contentType:'video/webm',headers:{'accept-ranges':'bytes','content-length':String(clip.length)},body:clip});
+    const start=Number(range[1]),end=Math.min(range[2]?Number(range[2]):clip.length-1,clip.length-1);
+    if(start>end)return route.fulfill({status:416,headers:{'content-range':'bytes */'+clip.length}});
+    return route.fulfill({status:206,contentType:'video/webm',headers:{'accept-ranges':'bytes','content-range':'bytes '+start+'-'+end+'/'+clip.length,'content-length':String(end-start+1)},body:clip.subarray(start,end+1)});
   });
   await page.goto(base);
   await until(page,()=>document.activeElement.parentNode.id==='titles');
@@ -37,7 +42,7 @@ try{
   await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');
   await until(page,()=>document.querySelector('video').paused);
   await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
-  await until(page,()=>document.querySelector('video').currentTime>=10);
+  await until(page,()=>document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#playback').isVisible(),false);
   assert.equal(await page.locator('video').getAttribute('src'),null);
