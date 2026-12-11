@@ -127,6 +127,43 @@ try{
     }
   }
   console.log('Cinema player: ambiguous native failure stops playback and applies short anti-burst pause in both private modes');
+  // Decode failures are not rate limits. Simulate a native code 3 and recover only on explicit quality change.
+  const decodeMovie='https://media.example.test/decode.webm',decodeAlternative='https://media.example.test/other.webm';
+  let decodeNotes=0,decodeLoads=0;
+  const decodeServer=createPlayerLab({preview:{key,provider:{assertReady:async()=>{},recordMediaFailure:async()=>{decodeNotes++;return 30;}},items:[{
+    id:qualityId,title:'Декодирование',description:'Видео',sources:[{label:'720p',url:decodeMovie},{label:'480p',url:decodeAlternative}]
+  }]}});
+  decodeServer.listen(0,'127.0.0.1');await once(decodeServer,'listening');
+  const decodeTab=await browser.newPage();
+  try{
+    await decodeTab.route('https://media.example.test/**',async route=>{
+      decodeLoads++;
+      return route.fulfill({status:200,contentType:'video/webm',body:clip});
+    });
+    await decodeTab.goto('http://127.0.0.1:'+decodeServer.address().port+'/open/'+key);
+    await decodeTab.locator('#titles button').first().click();
+    await until(decodeTab,()=>document.querySelector('video').currentTime>.25);
+    await decodeTab.evaluate(()=>{
+      const video=document.querySelector('video');
+      Object.defineProperty(video,'error',{configurable:true,value:{code:3}});
+      video.dispatchEvent(new Event('error'));
+      delete video.error;
+    });
+    assert.match(await decodeTab.locator('#status').textContent(),/декодирования/);
+    assert.equal(await decodeTab.locator('video').getAttribute('src'),null);
+    assert.equal(await decodeTab.locator('#source').isDisabled(),false);
+    assert.equal(await decodeTab.locator('#retry').isDisabled(),true);
+    assert.equal(decodeNotes,0);
+    const before=decodeLoads;
+    await decodeTab.locator('#source').click();
+    await until(decodeTab,()=>document.querySelector('#source').textContent==='480p'&&document.querySelector('video').currentTime>.25);
+    assert.ok(decodeLoads>before);
+    assert.equal(decodeNotes,0);
+  }finally{
+    await decodeTab.close();
+    await new Promise(resolve=>decodeServer.close(resolve));
+  }
+  console.log('Cinema player: decode failure offers explicit quality change without global pause');
   // Opening a preview does not grant future loads after another tool sets a pause.
   const movie='https://media.example.test/movie.webm';
   const alternative='https://media.example.test/alternative.webm';
