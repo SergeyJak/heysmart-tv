@@ -17,7 +17,7 @@ export function createPlayerLab({preview=null}={}) {
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
     if(req.method!=='GET')return send(405,'text/plain','Method not allowed');
     if(preview){
-      if(req.headers.host!=='127.0.0.1:'+preview.port||req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Private preview');
+      if(req.headers.host!=='127.0.0.1:'+req.socket.localPort||req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Private preview');
       if(req.url==='/open/'+preview.key){
         res.writeHead(303,{...headers,Location:'/', 'Set-Cookie':'cinema_preview='+preview.key+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200'});res.end();return;
       }
