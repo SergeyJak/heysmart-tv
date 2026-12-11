@@ -19,7 +19,7 @@ function close(){item=null;stop();returnTime=0;playback.hidden=true;catalog.hidd
 function open(entry,button){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;el('source').hidden=entry.sources.length<2;item=entry;selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
 video.addEventListener('loadedmetadata',function(){if(item&&returnTime&&isFinite(video.duration)){try{video.currentTime=Math.min(returnTime,Math.max(0,video.duration-.25));}catch(e){}returnTime=0;}progress();});
 video.addEventListener('timeupdate',progress);
-video.addEventListener('playing',function(){if(item){stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';}});
+video.addEventListener('playing',function(){if(item){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';}});
 video.addEventListener('pause',function(){el('toggle').textContent='Играть';});
 video.addEventListener('waiting',function(){if(item)say('Буферизация…');});
 video.addEventListener('ended',function(){if(item)say('Видео завершено.');});
@@ -73,7 +73,7 @@ function goBack(){if(busy||!history.length)return;var previous=history.pop();ren
 backPage.onclick=goBack;
 search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
 document.addEventListener('keydown',function(e){
-  if(!catalogMode||item)return;
+  if(e.defaultPrevented||!catalogMode||item)return;
   var k=e.key,c=e.keyCode;
   if(k==='Escape'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009||(k==='Backspace'&&document.activeElement!==search)){e.preventDefault();goBack();return;}
   if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
