@@ -107,3 +107,16 @@ test('categories browse nested provider pages on demand, without triggering medi
   assert.equal(page.kind,'quality');assert.equal(page.items[0].action,'play');
   assert.deepEqual(calls,['home','Сериалы','Сериал','Сезон 1','Серия 1']);
 });
+
+test('provider cooldown is persisted and respected by a restarted catalog session',async()=>{
+  const {probe,calls}=fixture();let t=1000,saved=0;
+  const first=createFilmCatalogSession(probe,'session',{now:()=>t,persistCooldown:async deadline=>{saved=deadline;}});
+  await assert.rejects(first.runExclusive(async()=>{throw Object.assign(Error('limited'),{status:429,retryAfter:36000});}),e=>e.status===429);
+  assert.equal(saved,36001000);
+  const restarted=createFilmCatalogSession(probe,'session',{now:()=>t,initialBlockedUntil:saved});
+  await assert.rejects(restarted.home(),e=>e.status===429&&e.retryAfter===36000);
+  assert.deepEqual(calls,[]);
+  restarted.replaceSession('updated');
+  await assert.rejects(restarted.runExclusive(async()=>{throw Error('must not fetch');}),e=>e.status===429);
+  t=saved;assert.equal((await restarted.home()).kind,'films');
+});
