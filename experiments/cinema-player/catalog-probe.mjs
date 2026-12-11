@@ -19,6 +19,12 @@ export function portalPageUrl(value,deviceId){
   return url.href;
 }
 async function boundedXml(response){
+  if(response.status===429){
+    const value=response.headers.get('retry-after')||'';
+    const retryAfter=/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
+    await response.body?.cancel().catch(()=>{});
+    throw Object.assign(new Error('Portal rate limit'),{status:429,retryAfter:Number.isFinite(retryAfter)?Math.max(1,retryAfter):3600});
+  }
   if(!response.ok||!response.body)throw new Error('Portal request failed: HTTP '+response.status);
   if(!/^(?:text|application)\/(?:[\w.+-]+\+)?xml(?:\s*;|$)/i.test(response.headers.get('content-type')||''))throw new Error('Unexpected portal content type');
   const reader=response.body.getReader(),chunks=[];let size=0;
