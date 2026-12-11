@@ -40,6 +40,36 @@ export async function bindExistingDevice({device,request=requestPortalXml,confir
   return 'activated';
 }
 
+// UI binding is explicit, uses the existing device, and never starts playback.
+export function createBindingFlow({device,request=requestPortalXml,save,exclusive=fn=>fn(),now=Date.now}){
+  let pending=null,complete=false;
+  async function begin(){
+    return exclusive(async()=>{
+      if(pending&&pending.expires>now())return {state:'challenge',code:pending.code,activationPage:ACTIVATION_PAGE};
+      pending=null;
+      const result=await request('/fork/',device);
+      if(activatedSession(result.xml,device)){await save(result.xml);complete=true;return {state:'active'};}
+      const challenge=bindingChallenge(result.doc,device);
+      pending={...challenge,expires:now()+10*60*1000};
+      complete=false;
+      return {state:'challenge',code:challenge.code,activationPage:ACTIVATION_PAGE};
+    });
+  }
+  async function confirm(){
+    return exclusive(async()=>{
+      if(!pending||pending.expires<=now()){pending=null;throw Object.assign(new Error('Activation challenge expired'),{status:409});}
+      const challenge=pending;
+      pending=null;
+      const result=await request(challenge.refresh,device);
+      if(!activatedSession(result.xml,device))throw Object.assign(new Error('Activation not confirmed'),{status:409});
+      await save(result.xml);complete=true;
+      return {state:'active'};
+    });
+  }
+  async function cancel(){return exclusive(async()=>{pending=null;return {state:complete?'active':'idle'};});}
+  return {begin,confirm,cancel};
+}
+
 export async function saveSession(dir,xml){
   const tmp=join(dir,'.session-'+randomBytes(12).toString('hex'));
   try{
