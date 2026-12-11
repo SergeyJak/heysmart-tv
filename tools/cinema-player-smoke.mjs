@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {createPlayerLab} from '../experiments/cinema-player/lab.mjs';
 
 // Generate a reproducible 25-second fixture without external network access.
-const clip=execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=64x64:r=10:d=25','-c:v','libvpx','-an','-f','webm','pipe:1'],{maxBuffer:2*1024*1024});
+const tmp=mkdtempSync(join(tmpdir(),'cinema-fixture-'));let clip;
+try{const file=join(tmp,'clip.webm');execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=64x64:r=10:d=25','-c:v','libvpx','-an',file]);clip=readFileSync(file);}finally{rmSync(tmp,{recursive:true,force:true});}
 async function until(page,predicate,timeout=10000){const end=Date.now()+timeout;while(Date.now()<end){if(await page.evaluate(predicate))return;await delay(100);}throw new Error('Timed out: '+predicate.toString());}
 const server=createPlayerLab();server.listen(0,'127.0.0.1');await once(server,'listening');
 let browser;
