@@ -13,7 +13,7 @@ export function createPlayerLab({preview=null}={}) {
   ]);
   return createServer(async (req,res)=>{
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
+      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https:; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
     const bindRoute=preview?.binding&&/^\/binding\/(begin|confirm|cancel)$/.exec(req.url);
     if(req.method!=='GET'&&!(bindRoute&&req.method==='POST'))return send(405,'text/plain','Method not allowed');
@@ -37,9 +37,9 @@ export function createPlayerLab({preview=null}={}) {
     if(req.url==='/binding/status'&&preview?.binding)return send(200,'application/json',JSON.stringify({enabled:true}));
     if(preview?.catalog){
       const match=/^\/catalog\/(page|play)\/([a-f0-9]{32})$/.exec(req.url);
-      if(req.url==='/catalog.json'||match){
+      if(req.url==='/catalog.json'||req.url==='/catalog/categories'||match){
         try{
-          const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):{provider:'filmix-catalog',page:await preview.catalog.home()};
+          const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):req.url==='/catalog/categories'?await preview.catalog.categories():{provider:'filmix-catalog',page:await preview.catalog.home()};
           return send(200,'application/json',JSON.stringify(body));
         }catch(error){
           const code=[404,409,429,502].includes(error.status)?error.status:502;
