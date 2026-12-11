@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseFxmlXml} from './fxml-xml.mjs';
+import {parseFxmlXml,readFxmlXml} from './fxml-xml.mjs';
 const options={baseUrl:'https://portal.example/',portalOrigins:['https://portal.example'],mediaOrigins:['https://media.example']};
 const parse=x=>parseFxmlXml(x,options);
 test('observed legacy portal structure normalizes into a navigation item',()=>{
@@ -21,4 +21,15 @@ test('observed Filmix marker error remains a non-playable item, never an insecur
 <channels><channel><title>Ошибочный запрос</title><playlist_url><![CDATA[http://fork.filmix.dev/fork/]]></playlist_url><description><![CDATA[<h3>Ошибочный запрос</h3> Ваш запрос не содержит маркер Форк-плеера и не может быть обработан через этот интерфейс.]]></description></channel></channels>`;
   const result=parseFxmlXml(raw,{baseUrl:'https://fork.filmix.dev/',portalOrigins:['https://fork.filmix.dev']});
   assert.equal(result.items.length,1);assert.equal(result.items[0].kind,'unsupported');assert.equal(result.items[0].title,'Ошибочный запрос');assert.equal(Object.hasOwn(result.items[0],'url'),false);
+});
+
+test('provider mode repairs bare ampersands only in flat text, preserves CDATA and rejects markup',()=>{
+  const raw='<channels><channel><title>A & B &amp; C</title><description><![CDATA[raw &amp; & text]]></description><playlist_url>/fork/demo?a=1&b=2</playlist_url></channel></channels>';
+  assert.throws(()=>readFxmlXml(raw),/Unsupported/);
+  const options={repairBareAmpersands:true};
+  const doc=readFxmlXml(raw,options);
+  assert.equal(doc.channels[0].title,'A & B & C');
+  assert.equal(doc.channels[0].description,'raw &amp; & text');
+  assert.equal(doc.channels[0].playlist_url,'/fork/demo?a=1&b=2');
+  for(const x of ['<!DOCTYPE channels [<!ENTITY x SYSTEM "file:///etc/passwd">]><channels/>','<channels><channel><title><b>A & B</b></title></channel></channels>','<channels><channel><title>&#0;</title></channel></channels>'])assert.throws(()=>readFxmlXml(x,options),/Unsupported/);
 });
