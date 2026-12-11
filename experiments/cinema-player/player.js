@@ -3,29 +3,33 @@
 var el=function(id){return document.getElementById(id);};
 var video=el('video'), playback=el('playback'), catalog=el('catalog'), status=el('status');
 var item=null, source=0, selected=null, generation=0, timer=null, returnTime=0;
-var catalogMode=false, mediaFailed=false;
+var catalogMode=false, mediaFailed=false, overlayTimer=null, activeQualityId=null, qualityBusy=false, qualityChoices=[];
+var overlay=el('overlay');
+function revealControls(){overlay.classList.remove('controls-hidden');if(overlayTimer!==null)clearTimeout(overlayTimer);overlayTimer=null;if(item&&!video.paused&&!mediaFailed){overlayTimer=setTimeout(function(){if(item&&!video.paused&&!mediaFailed&&!qualityBusy)overlay.classList.add('controls-hidden');},5000);}}
+function clearOverlay(){if(overlayTimer!==null)clearTimeout(overlayTimer);overlayTimer=null;overlay.classList.remove('controls-hidden');}
 var buttons=['backward','toggle','forward','source','retry','back'].map(el);
 function say(message){status.textContent=message;}
 function stopTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
 function stop(){generation++;stopTimer();video.pause();video.removeAttribute('src');video.load();progress();}
 function time(t){if(!isFinite(t)||t<0)return '0:00';return Math.floor(t/60)+':'+('0'+Math.floor(t%60)).slice(-2);}
 function progress(){var d=video.duration,t=video.currentTime;el('progress').value=isFinite(d)&&d>0?Math.min(1,t/d):0;el('clock').textContent=time(t)+' / '+time(d);}
-function mediaFailure(message){if(catalogMode){mediaFailed=true;el('retry').disabled=true;el('toggle').disabled=true;message+=' Если сервер ответил 429, дождитесь окончания Retry-After.';}say(message);}
+function mediaFailure(message){if(catalogMode){mediaFailed=true;el('retry').disabled=true;el('toggle').disabled=true;el('source').disabled=true;message+=' Если сервер ответил 429, дождитесь окончания Retry-After.';}clearOverlay();say(message);}
 function play(){if(mediaFailed)return;var run=generation;try{var p=video.play();if(p&&p.catch)p.catch(function(){if(item&&run===generation)mediaFailure('Не удалось начать воспроизведение.');});}catch(e){mediaFailure('Воспроизведение недоступно.');}}
 function start(index,resume){stop();mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;source=index;returnTime=resume||0;var run=generation;el('source').textContent=item.sources[index].label;say('Подключение…');video.src=item.sources[index].url;video.load();timer=setTimeout(function(){if(item&&run===generation){mediaFailure('Нет начала воспроизведения.');}},15000);play();}
 function seek(delta){if(isFinite(video.duration)&&video.duration>0)try{video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+delta));}catch(e){}}
 function toggle(){if(video.paused)play();else video.pause();}
-function close(){item=null;stop();returnTime=0;playback.hidden=true;catalog.hidden=false;if(selected)selected.focus();}
-function open(entry,button){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;el('source').hidden=entry.sources.length<2;item=entry;selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
+function close(){item=null;qualityBusy=false;qualityChoices=[];activeQualityId=null;clearOverlay();stop();returnTime=0;playback.hidden=true;catalog.hidden=false;if(selected)selected.focus();}
+function open(entry,button){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;el('source').disabled=false;activeQualityId=entry.id;qualityChoices=catalogMode&&currentPage?currentPage.items.filter(function(c){return c.action==='play';}):[];el('source').hidden=entry.sources.length<2&&qualityChoices.length<2;item=entry;clearOverlay();selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
 video.addEventListener('loadedmetadata',function(){if(item&&returnTime&&isFinite(video.duration)){try{video.currentTime=Math.min(returnTime,Math.max(0,video.duration-.25));}catch(e){}returnTime=0;}progress();});
 video.addEventListener('timeupdate',progress);
-video.addEventListener('playing',function(){if(item){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';}});
-video.addEventListener('pause',function(){el('toggle').textContent='Играть';});
-video.addEventListener('waiting',function(){if(item)say('Буферизация…');});
-video.addEventListener('ended',function(){if(item)say('Видео завершено.');});
+video.addEventListener('playing',function(){if(item){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';el('source').disabled=false;revealControls();}});
+video.addEventListener('pause',function(){el('toggle').textContent='Играть';clearOverlay();});
+video.addEventListener('waiting',function(){if(item){clearOverlay();say('Буферизация…');}});
+video.addEventListener('ended',function(){if(item){clearOverlay();say('Видео завершено.');}});
 video.addEventListener('error',function(){if(item&&video.getAttribute('src')){stopTimer();mediaFailure('Ошибка видео: '+(video.error?video.error.code:'?')+'.');}});
-el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){if(item&&!mediaFailed)start(source,returnTime||video.currentTime);};el('source').onclick=function(){if(item)start((source+1)%item.sources.length,returnTime||video.currentTime);};el('back').onclick=close;
-document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
+el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){if(item&&!mediaFailed)start(source,returnTime||video.currentTime);};el('source').onclick=function(){if(!item||mediaFailed||qualityBusy)return;if(catalogMode&&qualityChoices.length>1){var index=qualityChoices.findIndex(function(c){return c.id===activeQualityId;});var next=qualityChoices[(index+1)%qualityChoices.length],previousItem=item,position=returnTime||video.currentTime;qualityBusy=true;el('source').disabled=true;clearOverlay();say('Проверяем '+next.title+'…');requestPage('/catalog/play/'+next.id,function(newItem){qualityBusy=false;el('source').disabled=false;if(item!==previousItem)return;activeQualityId=next.id;item=newItem;start(0,position);},function(message){qualityBusy=false;el('source').disabled=false;if(item===previousItem){say(message);clearOverlay();}});return;}start((source+1)%item.sources.length,returnTime||video.currentTime);};el('back').onclick=close;
+playback.addEventListener('mousemove',revealControls);video.addEventListener('click',revealControls);overlay.addEventListener('focusin',revealControls);
+document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if(item&&overlay.classList.contains('controls-hidden')&&(k==='Enter'||k==='ArrowDown'||k==='ArrowUp'||k==='ArrowLeft'||k==='ArrowRight'||[13,37,38,39,40].indexOf(c)>=0)){e.preventDefault();revealControls();el('toggle').focus();return;}if(item)revealControls();if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
 var currentPage=null,history=[],busy=false,blockedUntil=0;
 var search=document.createElement('input'), backPage=document.createElement('button'), categoriesButton=document.createElement('button'), heading=catalog.querySelector('section h2');
 categoriesButton.textContent='Категории';categoriesButton.hidden=true;categoriesButton.className='category-launch';
@@ -33,19 +37,20 @@ search.type='search';search.placeholder='Найти фильм в списке';
 backPage.textContent='Назад';backPage.hidden=true;
 heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
-function requestPage(path,done){
-  if(busy||bindingBusy)return;
-  if(Date.now()<blockedUntil){catalogSay('Ограничение запросов: осталось '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
+function requestPage(path,done,onFail){
+  function report(message){catalogSay(message);if(onFail)onFail(message);}
+  if(busy||bindingBusy){report('Запрос уже выполняется.');return;}
+  if(Date.now()<blockedUntil){report('Ограничение запросов: осталось '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
   busy=true;catalogSay('Загрузка…');
   var req=new XMLHttpRequest();req.open('GET',path);req.timeout=30000;
-  function failed(){busy=false;catalogSay('Не удалось загрузить. Повторите позже.');}
+  function failed(){busy=false;report('Не удалось загрузить. Повторите позже.');}
   req.onerror=failed;req.ontimeout=failed;
   req.onload=function(){
     busy=false;
     try{
       var body=JSON.parse(req.responseText);
-      if(req.status===429){blockedUntil=Date.now()+1000*(Number(body.retryAfter)||3600);catalogSay('Ограничение запросов: '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
-      if(req.status!==200){catalogSay(body.error||'Недоступно.');return;}
+      if(req.status===429){blockedUntil=Date.now()+1000*(Number(body.retryAfter)||3600);report('Ограничение запросов: '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
+      if(req.status!==200){report(body.error||'Недоступно.');return;}
       done(body);
     }catch(e){failed();}
   };req.send();
