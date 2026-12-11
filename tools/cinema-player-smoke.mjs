@@ -48,4 +48,31 @@ try{
   assert.equal(await page.locator('video').getAttribute('src'),null);
   assert.equal(await page.evaluate(()=>document.activeElement.parentNode.id),'titles');
   console.log('Cinema player: failed-source recovery, real WebM playback, remote pause/seek/exit OK');
+  const filmId='1'.repeat(32),voiceId='2'.repeat(32),qualityId='3'.repeat(32),key='b'.repeat(64);
+  const calls=[];
+  const catalog={
+    home:async()=>({kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
+    navigate:async id=>{calls.push(id);return id===filmId?{kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]};},
+    play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:'720p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
+  };
+  const privateServer=createPlayerLab({preview:{key,catalog}});
+  privateServer.listen(0,'127.0.0.1');await once(privateServer,'listening');
+  try{
+    await page.goto('http://127.0.0.1:'+privateServer.address().port+'/open/'+key);
+    await page.locator('#titles button').first().waitFor();
+    assert.equal(await page.locator('#titles button').count(),2);
+    await page.locator('input[type=search]').fill('тестовый');
+    assert.equal(await page.locator('#titles button').count(),1);
+    await page.locator('#titles button').first().focus();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'720p',exact:true}).waitFor();await page.keyboard.press('Enter');
+    await until(page,()=>document.querySelector('video').currentTime>.25);
+    assert.deepEqual(calls,[filmId,voiceId,qualityId]);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('input[type=search]').inputValue(),'тестовый');
+    assert.equal(await page.locator('#titles button').count(),1);
+    console.log('Cinema catalog: local filtering, voice/quality navigation, direct playback and return focus OK');
+  }finally{await new Promise(resolve=>privateServer.close(resolve));}
 }finally{try{if(browser)await browser.close();}finally{await new Promise(resolve=>server.close(resolve));}}
