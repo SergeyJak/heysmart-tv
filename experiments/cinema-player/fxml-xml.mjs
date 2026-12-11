@@ -15,7 +15,7 @@ function decode(s){
     return String.fromCodePoint(n);
   });
 }
-export function parseFxmlXml(raw,options){
+export function readFxmlXml(raw){
   if(typeof raw!=='string'||Buffer.byteLength(raw)>MAX_BYTES)throw new Error('FXML document exceeds limit or is not text');
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(raw))invalid();
   const xml=raw.replace(/^\uFEFF/,'').replace(/^\s*<\?xml\s+version\s*=\s*(['"])1\.0\1(?:\s+encoding\s*=\s*(['"])UTF-8\2)?\s*\?>/i,'');
@@ -59,5 +59,8 @@ export function parseFxmlXml(raw,options){
     field=tag;value='';
   }
   if(!root||!closed||entry||field!==null)invalid();
-  return parseFxmlJson(JSON.stringify(doc),options);
+  return doc;
+}
+export function parseFxmlXml(raw,options){
+  return parseFxmlJson(JSON.stringify(readFxmlXml(raw)),options);
 }
