@@ -19,8 +19,8 @@ test('isolated player serves only approved demo and static assets',async t=>{
 test('only an authenticated private same-origin player can report a native media failure',async t=>{
   const key='c'.repeat(64);let failures=0,blocked=false;
   const provider={
-    assertReady:async()=>{if(blocked)throw Object.assign(Error('hold'),{status:429,retryAfter:36000});},
-    recordMediaFailure:async()=>{failures++;blocked=true;return 36000;}
+    assertReady:async()=>{if(blocked)throw Object.assign(Error('hold'),{status:503,retryAfter:30});},
+    recordMediaFailure:async()=>{failures++;blocked=true;return 30;}
   };
   const server=createPlayerLab({preview:{key,items:[{sources:[{url:'https://example.com/fixture.mp4'}]}],provider}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -33,10 +33,10 @@ test('only an authenticated private same-origin player can report a native media
   assert.equal(failures,0);
   assert.equal((await fetch(base+'/media-ready',{headers:{cookie}})).status,200);
   const noted=await post({cookie,origin:base,'x-cinema-action':'media-failure'});
-  assert.equal(noted.status,200);assert.deepEqual(await noted.json(),{pauseSeconds:36000});
+  assert.equal(noted.status,200);assert.deepEqual(await noted.json(),{pauseSeconds:30});
   for(const path of ['/media-ready','/catalog.json']){
     const result=await fetch(base+path,{headers:{cookie}});
-    assert.equal(result.status,429);assert.equal(result.headers.get('retry-after'),'36000');
+    assert.equal(result.status,503);assert.equal(result.headers.get('retry-after'),'30');
   }
   assert.equal(failures,1);
 });
