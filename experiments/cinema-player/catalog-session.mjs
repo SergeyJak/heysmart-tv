@@ -3,6 +3,23 @@ import {randomBytes} from 'node:crypto';
 import {mediaHttpsUrl,probeMediaHttps} from './media-transport.mjs';
 
 const clean=(value,max=200)=>String(value||'').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').slice(0,max);
+// Provider descriptions contain HTML/CSS. Extract text only, never render provider markup.
+export function descriptionText(value,max=320){
+  const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',ndash:'–',mdash:'—',hellip:'…',laquo:'«',raquo:'»'};
+  let text=String(value||'').slice(0,65536)
+    .replace(/<!--[\s\S]*?(?:-->|$)/g,' ')
+    .replace(/<(style|script|noscript|template|iframe|object|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,' ')
+    .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g,' ')
+    .replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/gi,(whole,name)=>{
+      if(name[0]==='#'){
+        const n=name[1].toLowerCase()==='x'?parseInt(name.slice(2),16):Number(name.slice(1));
+        return n>0&&n<=0x10ffff&&!(n>=0xd800&&n<=0xdfff)?String.fromCodePoint(n):' ';
+      }
+      return Object.hasOwn(entities,name.toLowerCase())?entities[name.toLowerCase()]:' ';
+    });
+  // Encoded tags are also kept out of the visible text; textContent remains the render boundary.
+  return clean(text.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim(),max).trim();
+}
 const hasPage=c=>c.playlist_url&&!c.stream_url&&!c.search_on;
 const quality=c=>/^(?:FullHD \(1080\)|720p|480p)$/.test(c.title)&&c.stream_url;
 export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMediaHttps,now=Date.now}={}){
@@ -32,7 +49,7 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
       if(entries.size>=4000)throw new Error('Catalog session capacity reached; restart private session');
       const id=randomBytes(16).toString('hex');
       entries.set(id,{doc,kind,title:c.title,filmTitle:filmTitle||c.title});
-      items.push({id,title:clean(c.title),description:clean(c.description,kind==='films'?320:180),action:kind==='quality'?'play':'page'});
+      items.push({id,title:clean(c.title),description:descriptionText(c.description,kind==='films'?320:180),action:kind==='quality'?'play':'page'});
     }
     return {kind,title:clean(title),items};
   }
