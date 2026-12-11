@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {bindExistingDevice,bindingChallenge,saveSession} from './filmix-bind.mjs';
+import {readFxmlXml} from './fxml-xml.mjs';
+
+const device='02:00:00:00:00:01';
+const response=xml=>({xml,doc:readFxmlXml(xml)});
+const challenge=response('<channels><channel><title>Добавьте устройство</title><description><![CDATA[<h3>Новое устройство</h3> Код устройства: <p><i>AB12</i></p> Введите его на странице https://filmix.lat/consoles]]></description><playlist_url>http://fork.filmix.dev/fork/token-refresh/placeholder</playlist_url></channel></channels>');
+const active=response('<channels><channel><title>Каталог</title><playlist_url>https://fork.filmix.dev/fork/catalog/placeholder</playlist_url></channel></channels>');
+
+test('explicit confirmation refreshes the same existing device exactly once',async()=>{
+  const requests=[],saved=[];
+  const result=await bindExistingDevice({device,request:async(link,id)=>{requests.push([link,id]);return requests.length===1?challenge:active;},confirm:async code=>{assert.equal(code,'AB12');return true;},save:async xml=>saved.push(xml)});
+  assert.equal(result,'activated');assert.equal(requests.length,2);
+  assert.ok(requests.every(x=>x[1]===device));assert.equal(new URL(requests[1][0]).protocol,'https:');
+  assert.equal(new URL(requests[1][0]).searchParams.get('box_mac'),device);
+  assert.deepEqual(saved,[active.xml]);
+});
+test('cancellation, unfinished binding and 429 never replace the saved session',async()=>{
+  let calls=0,saves=0;
+  const args={device,request:async()=>{calls++;return challenge;},confirm:async()=>false,save:async()=>saves++};
+  assert.equal(await bindExistingDevice(args),'cancelled');assert.equal(calls,1);
+  await assert.rejects(bindExistingDevice({...args,confirm:async()=>true}),/not confirmed/);
+  assert.equal(calls,3);
+  await assert.rejects(bindExistingDevice({...args,request:async()=>{throw Object.assign(new Error('limited'),{status:429});}}),e=>e.status===429);
+  assert.equal(saves,0);
+});
+test('already active session needs no new registration',async()=>{
+  let saved;
+  assert.equal(await bindExistingDevice({device,request:async()=>active,confirm:async()=>{throw Error('must not ask');},save:async xml=>saved=xml}),'already-active');
+  assert.equal(saved,active.xml);
+});
+test('binding rejects external links and unexpected endpoint',()=>{
+  for(const link of ['https://other.example/fork/token-refresh/placeholder','https://fork.filmix.dev/fork/other']){
+    assert.throws(()=>bindingChallenge({channels:[{title:'Добавьте устройство',description:'Код устройства: AB12',playlist_url:link}]},device));
+  }
+});
+test('saved session is replaced atomically with private permissions',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'filmix-bind-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await saveSession(dir,active.xml);await saveSession(dir,'new');
+  const file=join(dir,'session.xml');assert.equal(await readFile(file,'utf8'),'new');
+  if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o777,0o600);
+});
