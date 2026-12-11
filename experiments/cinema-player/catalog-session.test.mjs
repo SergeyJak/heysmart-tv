@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {createFilmCatalogSession} from './catalog-session.mjs';
+import {createFilmCatalogSession,descriptionText} from './catalog-session.mjs';
 import {createPlayerLab} from './lab.mjs';
 
 function fixture(){
   const calls=[];
   const root={channels:[]};
-  const films={channels:[{title:'Genre',playlist_url:'/fork/genre'},{title:'Film',logo_30x30:'https://img.example/cover',playlist_url:'/fork/secret',description:'A film'}]};
+  const films={channels:[{title:'Genre',playlist_url:'/fork/genre'},{title:'Film',logo_30x30:'https://img.example/cover',playlist_url:'/fork/secret',description:'<style>.item-desc { padding:0; }</style><div>A film &amp; story</div>'}]};
   const voices={channels:[{title:'..',playlist_url:'/fork/back'},{title:'Voice',playlist_url:'/fork/voice'}]};
   const options={channels:[{title:'..',playlist_url:'/fork/back'},{title:'720p',stream_url:'http://media.example/private.mp4'},{title:'480p',stream_url:'http://media.example/480.mp4'}]};
   const probe={home:async()=>{calls.push('home');return root;},category:async()=>{calls.push('films');return films;},filmDetails:async()=>{calls.push('details');return voices;},playbackOptions:async()=>{calls.push('options');return options;}};
@@ -17,7 +17,7 @@ test('catalog navigates opaque pages and checks exactly one chosen quality; neve
   const {probe,calls}=fixture();
   const catalog=createFilmCatalogSession(probe,'session',{checkMedia:async(_doc,title)=>{calls.push(title);return {status:200,contentType:'video/mp4'};}});
   const films=await catalog.home();
-  assert.equal(films.items.length,1);assert.equal(films.items[0].title,'Film');
+  assert.equal(films.items.length,1);assert.equal(films.items[0].title,'Film');assert.equal(films.items[0].description,'A film & story');
   assert.deepEqual(calls,['home','films']);
   const voices=await catalog.navigate(films.items[0].id);
   assert.equal(voices.items.length,1);assert.equal(voices.items[0].title,'Voice');
@@ -53,4 +53,12 @@ test('private catalog HTTP routes require capability and never accept raw URLs',
   assert.equal(next.status,200);assert.equal((await next.json()).kind,'voices');
   assert.equal((await fetch(base+'/catalog/play/https://example.com',{headers})).status,404);
   assert.equal((await fetch(base+'/catalog/page/'+'a'.repeat(32),{headers})).status,404);
+});
+
+test('film descriptions remove provider CSS, scripts and markup before truncation',()=>{
+  const html='<style>'+'.item-desc{padding:0}'.repeat(40)+'</style><div><img src="https://img.example/cover">Год: 2026<br>Фильм &laquo;Название&raquo; &amp; &#1040;</div><script>alert(1)</script>';
+  assert.equal(descriptionText(html),'Год: 2026 Фильм «Название» & А');
+  assert.equal(descriptionText('<p>Описание</p><style>unfinished'),'Описание');
+  assert.equal(descriptionText('  A&nbsp; B  '),'A B');
+  assert.equal(descriptionText('<p>abcdef</p>',3),'abc');
 });
