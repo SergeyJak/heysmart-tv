@@ -48,7 +48,12 @@ export function createCatalogProbe(deviceId,fetcher=fetch){
     if(matches.length!==1)throw new Error('Unique catalog section not found');
     return get(matches[0].playlist_url);
   }
-  return {home,category};
+  async function filmDetails(doc,title){
+    const matches=doc.channels.filter(c=>c.title===title&&c.logo_30x30&&c.playlist_url&&!c.stream_url&&!c.search_on);
+    if(matches.length!==1)throw new Error('Unique film card not found');
+    return get(matches[0].playlist_url);
+  }
+  return {home,category,filmDetails};
 }
 export function describeCatalog(doc){
   const fields=Object.create(null);let pages=0,streams=0;
@@ -68,9 +73,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     const probe=createCatalogProbe(device);
     const home=await probe.home(session);
     console.log(JSON.stringify({home:describeCatalog(home)},null,2));
-    if(process.argv[2]==='--films'){
+    if(['--films','--details'].includes(process.argv[2])){
       const films=await probe.category(home,'Фильмы');
       console.log(JSON.stringify({films:describeCatalog(films)},null,2));
+      if(process.argv[2]==='--details'){
+        const title=process.argv[3]||films.channels.find(c=>c.logo_30x30&&c.playlist_url&&!c.stream_url&&!c.search_on)?.title;
+        if(!title)throw new Error('No film card found');
+        const details=await probe.filmDetails(films,title);
+        console.log(JSON.stringify({details:describeCatalog(details)},null,2));
+      }
     }
   }catch(error){console.error('Catalog probe failed: '+(error.code?'Local session files unavailable':error.message));process.exitCode=1;}
 }
