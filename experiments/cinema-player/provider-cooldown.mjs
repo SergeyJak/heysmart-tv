@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {mkdir,readFile,rename,rmdir,stat,unlink,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-export const MEDIA_FAILURE_PAUSE = 10*60*60; // local safety pause; native video does not expose HTTP status
+export const MEDIA_FAILURE_PAUSE = 30; // short anti-burst pause; never a provider Retry-After
 const DEFAULT_RETRY = 3600;
 const rateLimit = seconds => Object.assign(Error('Provider requests are paused'),{status:429,retryAfter:seconds});
 export function retryAfterSeconds(header,now=Date.now()){
@@ -38,8 +38,10 @@ export function createProviderCooldown(dir,{now=Date.now}={}){
   async function assertReady(){
     const updating=await stat(browserLock).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
     if(updating)throw Object.assign(Error('Browser safety pause is being recorded'),{status:409});
-    const remaining=Math.ceil((Math.max(await readDeadline(path),await readDeadline(browserPath))-now())/1000);
-    if(remaining>0)throw rateLimit(remaining);
+    const providerRemaining=Math.ceil((await readDeadline(path)-now())/1000);
+    if(providerRemaining>0)throw rateLimit(providerRemaining);
+    const localRemaining=Math.ceil((await readDeadline(browserPath)-now())/1000);
+    if(localRemaining>0)throw Object.assign(Error('Local media safety pause'),{status:503,retryAfter:localRemaining});
   }
   async function run(fn){
     await acquire(lock);
