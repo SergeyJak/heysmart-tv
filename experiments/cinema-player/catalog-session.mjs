@@ -84,5 +84,6 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
       return {id,title:clean(entry.filmTitle),description:clean(entry.title),sources:[{label:clean(entry.title),url:url.href}]};
     });
   }
-  return {home,navigate,play};
+  function replaceSession(xml){sessionXml=xml;first=null;entries.clear();pages.clear();}
+  return {home,navigate,play,replaceSession,runExclusive:operation};
 }
