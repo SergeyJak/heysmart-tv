@@ -36,7 +36,7 @@ export function createCatalogProbe(deviceId,fetcher=fetch){
     let response;
     try{response=await fetcher(target,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'text/xml, application/xml'}});}
     catch{throw new Error('Portal request failed; no URL logged');}
-    return readFxmlXml(await boundedXml(response));
+    return readFxmlXml(await boundedXml(response),{repairBareAmpersands:true});
   }
   async function home(sessionXml){
     const doc=readFxmlXml(sessionXml);
