@@ -30,3 +30,4 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tools/web-tv-smoke.mjs
       - run: node tools/cinema-smoke.mjs
+      - run: node tools/cinema-player-smoke.mjs
