@@ -3,29 +3,93 @@
 var el=function(id){return document.getElementById(id);};
 var video=el('video'), playback=el('playback'), catalog=el('catalog'), status=el('status');
 var item=null, source=0, selected=null, generation=0, timer=null, returnTime=0;
+var catalogMode=false, mediaFailed=false;
 var buttons=['backward','toggle','forward','source','retry','back'].map(el);
 function say(message){status.textContent=message;}
 function stopTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
 function stop(){generation++;stopTimer();video.pause();video.removeAttribute('src');video.load();progress();}
 function time(t){if(!isFinite(t)||t<0)return '0:00';return Math.floor(t/60)+':'+('0'+Math.floor(t%60)).slice(-2);}
 function progress(){var d=video.duration,t=video.currentTime;el('progress').value=isFinite(d)&&d>0?Math.min(1,t/d):0;el('clock').textContent=time(t)+' / '+time(d);}
-function play(){var run=generation;try{var p=video.play();if(p&&p.catch)p.catch(function(){if(item&&run===generation)say('Не удалось начать. Нажмите OK или Повторить.');});}catch(e){say('Воспроизведение недоступно.');}}
-function start(index,resume){stop();source=index;returnTime=resume||0;var run=generation;el('source').textContent=item.sources[index].label;say('Подключение…');video.src=item.sources[index].url;video.load();timer=setTimeout(function(){if(item&&run===generation){say('Нет начала воспроизведения. Повторите или смените формат.');}},15000);play();}
+function mediaFailure(message){if(catalogMode){mediaFailed=true;el('retry').disabled=true;el('toggle').disabled=true;message+=' Если сервер ответил 429, дождитесь окончания Retry-After.';}say(message);}
+function play(){if(mediaFailed)return;var run=generation;try{var p=video.play();if(p&&p.catch)p.catch(function(){if(item&&run===generation)mediaFailure('Не удалось начать воспроизведение.');});}catch(e){mediaFailure('Воспроизведение недоступно.');}}
+function start(index,resume){stop();mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;source=index;returnTime=resume||0;var run=generation;el('source').textContent=item.sources[index].label;say('Подключение…');video.src=item.sources[index].url;video.load();timer=setTimeout(function(){if(item&&run===generation){mediaFailure('Нет начала воспроизведения.');}},15000);play();}
 function seek(delta){if(isFinite(video.duration)&&video.duration>0)try{video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+delta));}catch(e){}}
 function toggle(){if(video.paused)play();else video.pause();}
 function close(){item=null;stop();returnTime=0;playback.hidden=true;catalog.hidden=false;if(selected)selected.focus();}
-function open(entry,button){item=entry;selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
+function open(entry,button){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;el('source').hidden=entry.sources.length<2;item=entry;selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
 video.addEventListener('loadedmetadata',function(){if(item&&returnTime&&isFinite(video.duration)){try{video.currentTime=Math.min(returnTime,Math.max(0,video.duration-.25));}catch(e){}returnTime=0;}progress();});
 video.addEventListener('timeupdate',progress);
 video.addEventListener('playing',function(){if(item){stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';}});
 video.addEventListener('pause',function(){el('toggle').textContent='Играть';});
 video.addEventListener('waiting',function(){if(item)say('Буферизация…');});
 video.addEventListener('ended',function(){if(item)say('Видео завершено.');});
-video.addEventListener('error',function(){if(item&&video.getAttribute('src')){stopTimer();say('Ошибка видео: '+(video.error?video.error.code:'?')+'. Повторите или смените формат.');}});
-el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){if(item)start(source,returnTime||video.currentTime);};el('source').onclick=function(){if(item)start((source+1)%item.sources.length,returnTime||video.currentTime);};el('back').onclick=close;
-document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var pos=buttons.indexOf(document.activeElement);buttons[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+buttons.length)%buttons.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
+video.addEventListener('error',function(){if(item&&video.getAttribute('src')){stopTimer();mediaFailure('Ошибка видео: '+(video.error?video.error.code:'?')+'.');}});
+el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){if(item&&!mediaFailed)start(source,returnTime||video.currentTime);};el('source').onclick=function(){if(item)start((source+1)%item.sources.length,returnTime||video.currentTime);};el('back').onclick=close;
+document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
+var currentPage=null,history=[],busy=false,blockedUntil=0;
+var search=document.createElement('input'), backPage=document.createElement('button'), heading=catalog.querySelector('section h2');
+search.type='search';search.placeholder='Найти фильм в списке';search.setAttribute('aria-label','Поиск в текущем списке');search.hidden=true;
+backPage.textContent='Назад';backPage.hidden=true;
+heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
+function catalogSay(text){el('catalog-status').textContent=text;}
+function requestPage(path,done){
+  if(busy)return;
+  if(Date.now()<blockedUntil){catalogSay('Ограничение запросов: осталось '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
+  busy=true;catalogSay('Загрузка…');
+  var req=new XMLHttpRequest();req.open('GET',path);req.timeout=30000;
+  function failed(){busy=false;catalogSay('Не удалось загрузить. Повторите позже.');}
+  req.onerror=failed;req.ontimeout=failed;
+  req.onload=function(){
+    busy=false;
+    try{
+      var body=JSON.parse(req.responseText);
+      if(req.status===429){blockedUntil=Date.now()+1000*(Number(body.retryAfter)||3600);catalogSay('Ограничение запросов: '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
+      if(req.status!==200){catalogSay(body.error||'Недоступно.');return;}
+      done(body);
+    }catch(e){failed();}
+  };req.send();
+}
+function renderPage(page,focusId,query){
+  currentPage=page;heading.textContent=page.title;
+  backPage.hidden=!history.length;search.hidden=page.kind!=='films';search.value=query||'';
+  var titles=el('titles');titles.className=page.kind==='films'?'film-grid':'option-list';titles.textContent='';
+  var filter=search.value.toLowerCase().replace(/ё/g,'е').trim();
+  var shown=0,focus=null;
+  page.items.forEach(function(entry){
+    if(filter&&entry.title.toLowerCase().replace(/ё/g,'е').indexOf(filter)<0)return;
+    var b=document.createElement('button');b.setAttribute('data-entry',entry.id);b.className='film-card';
+    var title=document.createElement('strong');title.textContent=entry.title;b.appendChild(title);
+    if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;b.appendChild(desc);}
+    b.onclick=function(){
+      if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
+      else requestPage('/catalog/page/'+entry.id,function(next){history.push({page:page,id:entry.id,query:search.value});renderPage(next);});
+    };
+    titles.appendChild(b);shown++;if(entry.id===focusId)focus=b;
+  });
+  catalogSay(page.kind==='films'?'Фильмы: '+shown+' / '+page.items.length:page.kind==='voices'?'Выберите озвучку':'Выберите качество');
+  if(focus)focus.focus();else if(document.activeElement!==search){if(titles.firstChild)titles.firstChild.focus();else if(!backPage.hidden)backPage.focus();}
+}
+function goBack(){if(busy||!history.length)return;var previous=history.pop();renderPage(previous.page,previous.id,previous.query);}
+backPage.onclick=goBack;
+search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
+document.addEventListener('keydown',function(e){
+  if(!catalogMode||item)return;
+  var k=e.key,c=e.keyCode;
+  if(k==='Escape'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009||(k==='Backspace'&&document.activeElement!==search)){e.preventDefault();goBack();return;}
+  if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
+  var horizontal=k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39,vertical=k==='ArrowUp'||k==='ArrowDown'||c===38||c===40;
+  if(!horizontal&&!vertical)return;
+  var candidates=[backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
+  var from=document.activeElement;if(candidates.indexOf(from)<0){if(candidates.length)candidates[0].focus();return;}
+  var r=from.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,best=null,score=Infinity;
+  var sign=k==='ArrowLeft'||k==='ArrowUp'||c===37||c===38?-1:1;
+  candidates.forEach(function(b){if(b===from)return;var q=b.getBoundingClientRect(),dx=q.left+q.width/2-x,dy=q.top+q.height/2-y;
+    var primary=(horizontal?dx:dy)*sign,secondary=Math.abs(horizontal?dy:dx);
+    if(primary<=1)return;var value=primary+secondary*3;if(value<score){score=value;best=b;}});
+  if(best){e.preventDefault();best.focus();}
+});
 var xhr=new XMLHttpRequest();xhr.open('GET','/catalog.json');xhr.timeout=10000;
 function failure(){el('catalog-status').textContent='Каталог недоступен. Перезагрузите страницу.';}
 xhr.onerror=failure;xhr.ontimeout=failure;
-xhr.onload=function(){if(xhr.status!==200)return failure();try{var data=JSON.parse(xhr.responseText);data.items.forEach(function(entry){var b=document.createElement('button');b.textContent=entry.title+' · '+entry.description;b.onclick=function(){open(entry,b);};el('titles').appendChild(b);});el('catalog-status').textContent=data.provider==='filmix-preview'?'Приватная проверка воспроизведения · Filmix':'Только открытый тестовый материал. Filmix не подключён.';if(el('titles').firstChild)el('titles').firstChild.focus();}catch(e){failure();}};xhr.send();
+xhr.onload=function(){if(xhr.status===429){try{var limit=JSON.parse(xhr.responseText);catalogSay('Ограничение запросов: '+Math.ceil((Number(limit.retryAfter)||3600)/60)+' мин.');}catch(e){failure();}return;}if(xhr.status!==200)return failure();try{var data=JSON.parse(xhr.responseText);if(data.provider==='filmix-catalog'){catalogMode=true;catalog.classList.add('cinema-catalog');catalog.querySelector('h1').textContent='Кинотеатр';catalog.querySelector('header p').textContent='Выберите фильм';renderPage(data.page);return;}data.items.forEach(function(entry){var b=document.createElement('button');b.textContent=entry.title+' · '+entry.description;b.onclick=function(){open(entry,b);};el('titles').appendChild(b);});el('catalog-status').textContent=data.provider==='filmix-preview'?'Приватная проверка воспроизведения · Filmix':'Только открытый тестовый материал. Filmix не подключён.';if(el('titles').firstChild)el('titles').firstChild.focus();}catch(e){failure();}};xhr.send();
 }());
