@@ -62,3 +62,26 @@ test('film descriptions remove provider CSS, scripts and markup before truncatio
   assert.equal(descriptionText('  A&nbsp; B  '),'A B');
   assert.equal(descriptionText('<p>abcdef</p>',3),'abc');
 });
+
+test('binding API is explicit, authenticated, same-origin and cannot run via GET',async t=>{
+  const {probe}=fixture();const catalog=createFilmCatalogSession(probe,'session');let calls=0;
+  const binding={begin:async()=>{calls++;return {state:'challenge',code:'AB12'};}};
+  const key='c'.repeat(64),server=createPlayerLab({preview:{key,catalog,binding}});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port,headers={cookie:'cinema_preview='+key,origin:base,'x-cinema-action':'bind'};
+  assert.equal((await fetch(base+'/binding/begin',{headers})).status,405);
+  assert.equal((await fetch(base+'/binding/begin',{method:'POST',headers:{origin:base,'x-cinema-action':'bind'}})).status,403);
+  assert.equal((await fetch(base+'/binding/begin',{method:'POST',headers:{...headers,origin:'https://other.example'}})).status,403);
+  assert.equal((await fetch(base+'/binding/begin',{method:'POST',headers:{cookie:headers.cookie,origin:base}})).status,403);
+  assert.equal(calls,0);
+  const response=await fetch(base+'/binding/begin',{method:'POST',headers});assert.equal(response.status,200);assert.equal((await response.json()).code,'AB12');assert.equal(calls,1);
+});
+test('session replacement does not reset provider cooldown',async()=>{
+  const {probe}=fixture();let t=1000;
+  const catalog=createFilmCatalogSession(probe,'session',{now:()=>t});
+  await assert.rejects(catalog.runExclusive(async()=>{throw Object.assign(Error('limited'),{status:429,retryAfter:30});}),e=>e.status===429);
+  catalog.replaceSession('updated');
+  await assert.rejects(catalog.home(),e=>e.status===429);
+  t+=30000;assert.equal((await catalog.home()).kind,'films');
+});
