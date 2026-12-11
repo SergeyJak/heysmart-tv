@@ -70,6 +70,24 @@ export function describeCatalog(doc){
   const cleanTitle=s=>String(s||'').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').slice(0,160);
   return {channels:doc.channels.length,fields,pages,streams,titles:doc.channels.slice(0,15).map(c=>cleanTitle(c.title))};
 }
+// Inspect returned media descriptors without fetching or exposing signed URLs.
+export function describeStreams(doc){
+  return doc.channels.filter(c=>typeof c.stream_url==='string'&&c.stream_url.trim()).map(c=>{
+    const value=c.stream_url.trim();
+    const label=String(c.title||'').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').slice(0,160);
+    const result={title:label,protocol:'unknown',format:'unknown',query:false,fragment:false,plainUrl:false,providerOrigin:false};
+    if(value.length>16384||/[\u0000-\u0020\u007f\\]/.test(value)||/https?:\/\//i.test(value.replace(/^https?:\/\//i,'')))return result;
+    let u;try{u=new URL(value);}catch{return result;}
+    if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return result;
+    result.protocol=u.protocol.slice(0,-1);
+    result.query=Boolean(u.search);result.fragment=Boolean(u.hash);
+    result.plainUrl=!u.hash;
+    result.providerOrigin=u.origin===ORIGIN;
+    const match=/\.(m3u8|mpd|mp4|m4v|webm|mkv|ts|mov)$/i.exec(u.pathname);
+    if(match)result.format=match[1].toLowerCase();
+    return result;
+  });
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
     const dir=join(homedir(),'.config','heysmart-cinema-lab');
@@ -90,7 +108,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
           const choice=process.argv[4]||(details.channels.length===1?details.channels[0].title:null);
           if(!choice)throw new Error('Specify a unique playback option title');
           const options=await probe.playbackOptions(details,choice);
-          console.log(JSON.stringify({options:describeCatalog(options)},null,2));
+          console.log(JSON.stringify({options:describeCatalog(options),media:describeStreams(options)},null,2));
         }
       }
     }
