@@ -91,8 +91,8 @@ try{
     const item={id:qualityId,title:'Тест 429',description:'Видео',sources:[{label:'720p',url}]};
     let nativeRequests=0,reported=0,playRequests=0;
     const provider={
-      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:429,retryAfter:36000});},
-      recordMediaFailure:async()=>{reported++;return 36000;}
+      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:503,retryAfter:30});},
+      recordMediaFailure:async()=>{reported++;return 30;}
     };
     const failureCatalog={
       home:async()=>({kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]}),
@@ -126,7 +126,7 @@ try{
       await new Promise(resolve=>failureServer.close(resolve));
     }
   }
-  console.log('Cinema player: native failure stops all further playback in both private modes');
+  console.log('Cinema player: ambiguous native failure stops playback and applies short anti-burst pause in both private modes');
   // Opening a preview does not grant future loads after another tool sets a pause.
   const movie='https://media.example.test/movie.webm';
   const alternative='https://media.example.test/alternative.webm';
