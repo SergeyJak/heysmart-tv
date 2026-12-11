@@ -49,3 +49,16 @@ test('film detail probe follows only a unique poster-bearing card and summarizes
   await assert.rejects(probe.filmDetails({channels:[page.channels[1],page.channels[1]]},'Film'),/Unique/);
   assert.equal(seen.length,1);
 });
+
+test('playback option probe reads XML metadata only and rejects direct stream or ambiguous choices',async()=>{
+  const seen=[];
+  const probe=createCatalogProbe(device,async(url)=>{seen.push(url);return response('<channels><channel><title>1080</title><stream_url>https://media.example/private-token</stream_url></channel></channels>');});
+  const doc={channels:[{title:'MVO',playlist_url:'/fork/option/example'},{title:'Direct',playlist_url:'/fork/other',stream_url:'https://media.example/demo'}]};
+  const result=await probe.playbackOptions(doc,'MVO');
+  assert.equal(describeCatalog(result).streams,1);
+  assert.equal(seen.length,1);
+  assert.ok(!JSON.stringify(describeCatalog(result)).includes('private-token'));
+  await assert.rejects(probe.playbackOptions(doc,'Direct'),/Unique/);
+  await assert.rejects(probe.playbackOptions({channels:[doc.channels[0],doc.channels[0]]},'MVO'),/Unique/);
+  assert.equal(seen.length,1);
+});
