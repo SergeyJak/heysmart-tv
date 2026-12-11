@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readFxmlXml} from './fxml-xml.mjs';
+import {probeMediaHttps} from './media-transport.mjs';
 
 const ORIGIN='https://fork.filmix.dev';
 const MAX_BYTES=512*1024;
@@ -96,19 +97,20 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     const probe=createCatalogProbe(device);
     const home=await probe.home(session);
     console.log(JSON.stringify({home:describeCatalog(home)},null,2));
-    if(['--films','--details','--options'].includes(process.argv[2])){
+    if(['--films','--details','--options','--transport'].includes(process.argv[2])){
       const films=await probe.category(home,'Фильмы');
       console.log(JSON.stringify({films:describeCatalog(films)},null,2));
-      if(['--details','--options'].includes(process.argv[2])){
+      if(['--details','--options','--transport'].includes(process.argv[2])){
         const title=process.argv[3]||films.channels.find(c=>c.logo_30x30&&c.playlist_url&&!c.stream_url&&!c.search_on)?.title;
         if(!title)throw new Error('No film card found');
         const details=await probe.filmDetails(films,title);
         console.log(JSON.stringify({details:describeCatalog(details)},null,2));
-        if(process.argv[2]==='--options'){
+        if(['--options','--transport'].includes(process.argv[2])){
           const choice=process.argv[4]||(details.channels.length===1?details.channels[0].title:null);
           if(!choice)throw new Error('Specify a unique playback option title');
           const options=await probe.playbackOptions(details,choice);
           console.log(JSON.stringify({options:describeCatalog(options),media:describeStreams(options)},null,2));
+          if(process.argv[2]==='--transport')console.log(JSON.stringify({transport:await probeMediaHttps(options,process.argv[5]||'720p')},null,2));
         }
       }
     }
