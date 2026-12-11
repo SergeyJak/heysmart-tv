@@ -34,7 +34,7 @@ export function posterUrl(value){
 }
 export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMediaHttps,now=Date.now,initialBlockedUntil=0,persistCooldown=async()=>{}}={}){
   const entries=new Map(),pages=new Map();
-  let first=null,rootPage=null,rootDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
+  let first=null,rootPage=null,rootDoc=null,filmsDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
   function blocked(){
     const remaining=Math.ceil((blockedUntil-now())/1000);
     if(remaining>0)throw Object.assign(new Error('Сервер ограничил запросы. Повторите позже.'),{status:429,retryAfter:remaining});
@@ -79,8 +79,8 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
     if(first)return first;
     return operation(async()=>{
       const root=rootDoc||await probe.home(sessionXml);rootDoc=root;
-      const films=await probe.category(root,'Фильмы');
-      first=page(films,'films','Фильмы');
+      filmsDoc=filmsDoc||await probe.category(root,'Фильмы');
+      first=page(filmsDoc,'films','Фильмы');
       return first;
     });
   }
@@ -99,7 +99,10 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
     return operation(async()=>{
       let doc,kind,title,filmTitle;
       if(entry.kind==='sections'){
-        doc=await probe.category(entry.doc,entry.title);kind='browse';title=entry.title;
+        doc=entry.title==='Фильмы'
+          ? (filmsDoc=filmsDoc||await probe.category(entry.doc,entry.title))
+          : await probe.category(entry.doc,entry.title);
+        kind='browse';title=entry.title;
       }else if(entry.kind==='films'){
         doc=await probe.filmDetails(entry.doc,entry.title);kind='voices';title=entry.filmTitle;filmTitle=entry.filmTitle;
       }else if(entry.kind==='voices'){
@@ -123,6 +126,6 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
       return {id,title:clean(entry.filmTitle),description:clean(entry.title),sources:[{label:clean(entry.title),url:url.href}]};
     });
   }
-  function replaceSession(xml){sessionXml=xml;first=null;rootPage=null;rootDoc=null;entries.clear();pages.clear();}
+  function replaceSession(xml){sessionXml=xml;first=null;rootPage=null;rootDoc=null;filmsDoc=null;entries.clear();pages.clear();}
   return {home,categories,navigate,play,replaceSession,runExclusive:operation};
 }

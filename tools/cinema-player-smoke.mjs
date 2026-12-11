@@ -61,8 +61,10 @@ try{
     await page.goto('http://127.0.0.1:'+privateServer.address().port+'/open/'+key);
     await page.locator('#titles button').first().waitFor();
     assert.equal(await page.locator('#titles button').count(),2);
+    const originalCard=await page.locator('#titles button').first().elementHandle();
     await page.locator('input[type=search]').fill('тестовый');
-    assert.equal(await page.locator('#titles button').count(),1);
+    assert.equal(await page.locator('#titles button:visible').count(),1);
+    assert.equal(await originalCard.evaluate(card=>card===document.querySelector('#titles button')),true);
     await page.locator('#titles button').first().focus();await page.keyboard.press('Enter');
     await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();await page.keyboard.press('Enter');
     await page.getByRole('button',{name:'720p',exact:true}).waitFor();await page.keyboard.press('Enter');
@@ -80,7 +82,47 @@ try{
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('input[type=search]').inputValue(),'тестовый');
-    assert.equal(await page.locator('#titles button').count(),1);
+    assert.equal(await page.locator('#titles button:visible').count(),1);
     console.log('Cinema catalog: local filtering, voice/quality navigation, direct playback and return focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}
+  // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
+  for(const mode of ['catalog','preview']){
+    const url='https://media.example.test/blocked.mp4';
+    const item={id:qualityId,title:'Тест 429',description:'Видео',sources:[{label:'720p',url}]};
+    let nativeRequests=0,reported=0,playRequests=0;
+    const provider={
+      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:429,retryAfter:36000});},
+      recordMediaFailure:async()=>{reported++;return 36000;}
+    };
+    const failureCatalog={
+      home:async()=>({kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]}),
+      play:async()=>{playRequests++;return item;}
+    };
+    const modeConfig=mode==='catalog'?{catalog:failureCatalog}:{items:[item]};
+    const failureServer=createPlayerLab({preview:{key,provider,...modeConfig}});
+    failureServer.listen(0,'127.0.0.1');await once(failureServer,'listening');
+    const tab=await browser.newPage();
+    try{
+      await tab.route(url,async route=>{nativeRequests++;return route.fulfill({status:429,headers:{'retry-after':'36000'},body:''});});
+      await tab.goto('http://127.0.0.1:'+failureServer.address().port+'/open/'+key);
+      await tab.locator('#titles button').first().click();
+      await until(tab,()=>document.querySelector('#status').textContent.includes('защитная пауза'));
+      assert.equal(await tab.locator('video').getAttribute('src'),null);
+      assert.equal(await tab.locator('#retry').isDisabled(),true);
+      assert.equal(await tab.locator('#source').isDisabled(),true);
+      await tab.locator('#back').click();
+      await tab.locator('#titles button').first().click();
+      assert.equal(await tab.locator('#playback').isVisible(),false);
+      await tab.reload();
+      assert.match(await tab.locator('#catalog-status').textContent(),/приостановлены/);
+      assert.equal(await tab.locator('#titles button').count(),0);
+      assert.equal(nativeRequests,1);
+      assert.equal(playRequests,mode==='catalog'?1:0);
+      assert.equal(reported,1);
+    }finally{
+      await tab.close();
+      await new Promise(resolve=>failureServer.close(resolve));
+    }
+  }
+  console.log('Cinema player: native failure stops all further playback in both private modes');
 }finally{try{if(browser)await browser.close();}finally{await new Promise(resolve=>server.close(resolve));}}

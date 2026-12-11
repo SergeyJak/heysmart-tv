@@ -32,9 +32,13 @@ The service binds to 127.0.0.1:8898. Open through a private SSH local port forwa
 
 The UI provides a film grid, readable descriptions, safe plain HTTPS poster descriptors, local title filtering, category browsing, generic nested season/episode navigation, voice and quality selection, remote arrow navigation and local back history. A selected MP4 receives a single HTTPS HEAD check before direct browser playback; no proxy, caching or video download by the VPS. Quality changes preserve playback position and controls hide after five seconds of playback.
 
-Catalog pages are loaded on demand and cached in memory. Server-observed 429 responses are respected without automatic retries; the cooldown deadline is stored in a private local file and survives catalog restarts and session refresh. Native HTML5 video errors do not expose HTTP status or Retry-After, so inspect the browser network response if necessary and do not retry before the provider's deadline. No automatic fallback or device rotation.
+Catalog pages load on demand and reuse the same Films section when opened via home or Categories. All live catalog, media HEAD, diagnostic and binding entry points share a per-directory request lock and cooldown. An observed HTTP 429 stops the active operation immediately, including multi-quality diagnostics; Retry-After is saved across processes and restarts. These tools do not retry or rotate devices.
 
-Posters are shown only when the descriptor passes the conservative HTTPS image URL policy; otherwise text cards remain usable. Real poster URLs and nested series structure still need live validation. Search is local to the current loaded list; the provider search protocol has not been verified.
+Native HTML5 video errors do not expose HTTP status or Retry-After. Both private players stop the media load and apply a conservative 10-hour local safety pause after a native failure or startup timeout. It is also recorded by the authenticated lab for the command-line tools. This is **not** a claim that the provider returned 429. If the browser network panel shows a longer Retry-After, wait until that exact deadline. Do not clear the pause or rebind to continue testing during a provider limit.
+
+The request lock deliberately fails closed if a process crashes mid-request or the cooldown cannot be saved. Stop all lab and diagnostic processes and verify any provider deadline before recovering a stale lock; do not delete either cooldown file to resume traffic.
+
+Posters are shown only when the descriptor passes the conservative HTTPS image URL policy and the browser supports native lazy loading; otherwise text cards remain usable. Typing in the filter reuses the same cards rather than reassigning image URLs. Real poster URLs and nested series structure still need live validation. Search is local to the current loaded list; the provider search protocol has not been verified.
 
 ## Device binding
 

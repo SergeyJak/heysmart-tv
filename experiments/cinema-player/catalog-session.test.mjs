@@ -120,3 +120,31 @@ test('provider cooldown is persisted and respected by a restarted catalog sessio
   await assert.rejects(restarted.runExclusive(async()=>{throw Error('must not fetch');}),e=>e.status===429);
   t=saved;assert.equal((await restarted.home()).kind,'films');
 });
+
+test('home and Categories → Films share an upstream section without conflating their page views',async()=>{
+  let reads=0;
+  const root={channels:[{title:'Фильмы',playlist_url:'/fork/films'}]};
+  const films={channels:[{title:'Film',logo_30x30:'cover',playlist_url:'/fork/film'}]};
+  const catalog=createFilmCatalogSession({
+    home:async()=>root,
+    category:async()=>{reads++;return films;}
+  },'fixture');
+  assert.equal((await catalog.home()).kind,'films');
+  const menu=await catalog.categories();
+  assert.equal((await catalog.navigate(menu.items[0].id)).kind,'browse');
+  assert.equal(reads,1);
+});
+
+test('Films cache also works from categories first and is cleared by new session',async()=>{
+  let reads=0;
+  const root={channels:[{title:'Фильмы',playlist_url:'/fork/films'}]};
+  const films={channels:[{title:'Film',logo_30x30:'cover',playlist_url:'/fork/film'}]};
+  const catalog=createFilmCatalogSession({home:async()=>root,category:async()=>{reads++;return films;}},'fixture');
+  const menu=await catalog.categories();
+  await catalog.navigate(menu.items[0].id);
+  await catalog.home();
+  assert.equal(reads,1);
+  catalog.replaceSession('updated');
+  await catalog.home();
+  assert.equal(reads,2);
+});

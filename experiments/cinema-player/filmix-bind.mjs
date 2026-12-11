@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 import {requestPortalXml,portalPageUrl} from './catalog-probe.mjs';
 import {readFxmlXml} from './fxml-xml.mjs';
+import {createProviderCooldown} from './provider-cooldown.mjs';
 
 export const ACTIVATION_PAGE='https://filmix.lat/consoles';
 
@@ -85,7 +86,8 @@ async function main(){
   if(!process.stdin.isTTY)throw new Error('Interactive terminal required');
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try{
-    const result=await bindExistingDevice({device,save:xml=>saveSession(dir,xml),confirm:async code=>{
+    const provider=createProviderCooldown(dir);
+    const result=await bindExistingDevice({device,request:(...args)=>provider.run(()=>requestPortalXml(...args)),save:xml=>saveSession(dir,xml),confirm:async code=>{
       console.log('\nКод устройства: '+code+'\nОткрой '+ACTIVATION_PAGE+' в своём аккаунте Filmix и введи код.');
       const reply=await rl.question('После подтверждения нажми Enter (q — отмена): ');
       return reply.trim()==='';

@@ -16,13 +16,29 @@ export function createPlayerLab({preview=null}={}) {
       'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https:; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
     const bindRoute=preview?.binding&&/^\/binding\/(begin|confirm|cancel)$/.exec(req.url);
-    if(req.method!=='GET'&&!(bindRoute&&req.method==='POST'))return send(405,'text/plain','Method not allowed');
+    const mediaFailureRoute=preview?.provider&&req.url==='/media-failure';
+    if(req.method!=='GET'&&!((bindRoute||mediaFailureRoute)&&req.method==='POST'))return send(405,'text/plain','Method not allowed');
     if(preview){
       if(req.headers.host!=='127.0.0.1:'+req.socket.localPort||req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Private preview');
       if(req.method==='GET'&&req.url==='/open/'+preview.key){
         res.writeHead(303,{...headers,Location:'/', 'Set-Cookie':'cinema_preview='+preview.key+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200'});res.end();return;
       }
       if(!(req.headers.cookie||'').split(';').map(s=>s.trim()).includes('cinema_preview='+preview.key))return send(403,'text/plain','Open the private preview link first');
+    }
+    if(mediaFailureRoute){
+      if(req.method!=='POST')return send(405,'text/plain','Method not allowed');
+      if(req.headers.origin!=='http://127.0.0.1:'+req.socket.localPort||req.headers['x-cinema-action']!=='media-failure')return send(403,'text/plain','Private media safety');
+      try{return send(200,'application/json',JSON.stringify({pauseSeconds:await preview.provider.recordMediaFailure()}));}
+      catch(error){return send(error.status===409?409:503,'application/json',JSON.stringify({error:'Не удалось записать паузу на сервере.'}));}
+    }
+    if(req.method==='GET'&&preview?.provider&&['/media-ready','/catalog.json'].includes(req.url)){
+      try{await preview.provider.assertReady();}
+      catch(error){
+        const code=error.status===429?429:error.status===409?409:503;
+        if(code===429)headers['Retry-After']=String(error.retryAfter);
+        return send(code,'application/json',JSON.stringify({error:'Запросы к провайдеру приостановлены.',retryAfter:code===429?error.retryAfter:undefined}));
+      }
+      if(req.url==='/media-ready')return send(200,'application/json','{}');
     }
     if(bindRoute){
       if(req.method!=='POST')return send(405,'text/plain','Method not allowed');
@@ -51,7 +67,10 @@ export function createPlayerLab({preview=null}={}) {
     if(req.url==='/catalog.json')return send(200,'application/json',JSON.stringify(preview?{provider:'filmix-preview',items:preview.items}:{provider:'demo',items:[DEMO]}));
     const route=routes.get(req.url);
     if(!route)return send(404,'text/plain','Not found');
-    try{send(200,route[1],await readFile(new URL(route[0],import.meta.url)));}catch{send(500,'text/plain','Lab asset unavailable');}
+    try{
+      const data=await readFile(new URL(route[0],import.meta.url));
+      send(200,route[1],preview&&req.url==='/'?data.toString('utf8').replace('<body>','<body data-private="true">'):data);
+    }catch{send(500,'text/plain','Lab asset unavailable');}
   });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

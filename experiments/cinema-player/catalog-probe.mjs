@@ -3,7 +3,8 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readFxmlXml} from './fxml-xml.mjs';
-import {probeMediaHttps} from './media-transport.mjs';
+import {checkSelectedMedia} from './media-transport.mjs';
+import {createProviderCooldown,retryAfterSeconds} from './provider-cooldown.mjs';
 
 const ORIGIN='https://fork.filmix.dev';
 const MAX_BYTES=512*1024;
@@ -20,10 +21,9 @@ export function portalPageUrl(value,deviceId){
 }
 async function boundedXml(response){
   if(response.status===429){
-    const value=response.headers.get('retry-after')||'';
-    const retryAfter=/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
+    const retryAfter=retryAfterSeconds(response.headers.get('retry-after'));
     await response.body?.cancel().catch(()=>{});
-    throw Object.assign(new Error('Portal rate limit'),{status:429,retryAfter:Number.isFinite(retryAfter)?Math.max(1,retryAfter):3600});
+    throw Object.assign(new Error('Portal rate limit'),{status:429,retryAfter});
   }
   if(!response.ok||!response.body)throw new Error('Portal request failed: HTTP '+response.status);
   if(!/^(?:text|application)\/(?:[\w.+-]+\+)?xml(?:\s*;|$)/i.test(response.headers.get('content-type')||''))throw new Error('Unexpected portal content type');
@@ -45,8 +45,8 @@ export async function requestPortalXml(link,deviceId,fetcher=fetch){
   const xml=await boundedXml(response);
   return {xml,doc:readFxmlXml(xml,{repairBareAmpersands:true})};
 }
-export function createCatalogProbe(deviceId,fetcher=fetch){
-  async function get(link){return (await requestPortalXml(link,deviceId,fetcher)).doc;}
+export function createCatalogProbe(deviceId,fetcher=fetch,run=fn=>fn()){
+  async function get(link){return run(async()=> (await requestPortalXml(link,deviceId,fetcher)).doc);}
   async function home(sessionXml){
     const doc=readFxmlXml(sessionXml);
     if(doc.channels.length!==1||doc.channels[0].title!=='Каталог'||!doc.channels[0].playlist_url)throw new Error('Expected activated catalog entry');
@@ -102,7 +102,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     const dir=join(homedir(),'.config','heysmart-cinema-lab');
     const device=(await readFile(join(dir,'device-id'),'utf8')).trim();
     const session=await readFile(join(dir,'session.xml'),'utf8');
-    const probe=createCatalogProbe(device);
+    const provider=createProviderCooldown(dir);
+    const probe=createCatalogProbe(device,fetch,provider.run);
     const home=await probe.home(session);
     console.log(JSON.stringify({home:describeCatalog(home)},null,2));
     if(['--films','--details','--options','--transport'].includes(process.argv[2])){
@@ -118,9 +119,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
           if(!choice)throw new Error('Specify a unique playback option title');
           const options=await probe.playbackOptions(details,choice);
           console.log(JSON.stringify({options:describeCatalog(options),media:describeStreams(options)},null,2));
-          if(process.argv[2]==='--transport')console.log(JSON.stringify({transport:await probeMediaHttps(options,process.argv[5]||'720p')},null,2));
+          if(process.argv[2]==='--transport')console.log(JSON.stringify({transport:await provider.run(()=>checkSelectedMedia(options,process.argv[5]||'720p'))},null,2));
         }
       }
     }
-  }catch(error){console.error('Catalog probe failed: '+(error.code?'Local session files unavailable':error.message));process.exitCode=1;}
+  }catch(error){console.error('Catalog probe failed: '+(error.code?'Local session files unavailable':error.message+(error.status===429?' (Retry-After: '+error.retryAfter+'s)':'')));process.exitCode=1;}
 }

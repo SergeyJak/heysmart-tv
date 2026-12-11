@@ -1,4 +1,5 @@
-// Explicit, private CLI diagnostics only. No stream playback, proxy or redirects.
+// A bounded HEAD check, never a stream proxy or redirect follower.
+import {retryAfterSeconds} from './provider-cooldown.mjs';
 import {lookup} from 'node:dns/promises';
 import {BlockList,isIP} from 'node:net';
 import {request} from 'node:https';
@@ -15,7 +16,7 @@ async function publicHead(url){
     const req=request(url,{method:'HEAD',agent:false,family:4,autoSelectFamily:false,signal:AbortSignal.timeout(10000),lookup:(_host,options,cb)=>options.all?cb(null,[{address:ip,family:4}]):cb(null,ip,4)},res=>{
       const type=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase();
       const result={status:res.statusCode,contentType:type==='video/mp4'||type==='application/octet-stream'?type:'other',byteRanges:String(res.headers['accept-ranges']||'').toLowerCase()==='bytes'};
-      if(res.statusCode===429){const value=String(res.headers['retry-after']||'');const n=/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);result.retryAfter=Number.isFinite(n)?Math.max(1,n):3600;}
+      if(res.statusCode===429)result.retryAfter=retryAfterSeconds(res.headers['retry-after']);
       resolve(result);
       res.destroy();
     });
@@ -41,4 +42,10 @@ export async function probeMediaHttps(doc,title,head=publicHead){
     const safeCodes=['ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EAI_AGAIN','ECONNRESET','EHOSTUNREACH','ERR_TLS_CERT_ALTNAME_INVALID','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','DEPTH_ZERO_SELF_SIGNED_CERT','EPROTO','ABORT_ERR'];
     return {title,transport:'https',error:safeCodes.includes(error.code)?error.code:'unavailable'};
   }
+}
+
+export async function checkSelectedMedia(doc,title,probe=probeMediaHttps){
+  const result=await probe(doc,title);
+  if(result.status===429)throw Object.assign(Error('Media requests are paused'),{status:429,retryAfter:result.retryAfter||3600});
+  return result;
 }
