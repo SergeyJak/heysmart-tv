@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {portalPageUrl,createCatalogProbe,describeCatalog} from './catalog-probe.mjs';
+import {portalPageUrl,createCatalogProbe,describeCatalog,describeStreams} from './catalog-probe.mjs';
 const device='02:00:00:00:00:01';
 const session='<channels><channel><title>Каталог</title><playlist_url>http://fork.filmix.dev/fork/catalog/example-placeholder</playlist_url></channel></channels>';
 const home='<channels><channel><title>Фильмы</title><playlist_url>http://fork.filmix.dev/fork/films?q=1&amp;box_mac=old</playlist_url></channel><channel><title>Demo</title><stream_url>https://media.example/demo.mp4</stream_url></channel></channels>';
@@ -61,4 +61,14 @@ test('playback option probe reads XML metadata only and rejects direct stream or
   await assert.rejects(probe.playbackOptions(doc,'Direct'),/Unique/);
   await assert.rejects(probe.playbackOptions({channels:[doc.channels[0],doc.channels[0]]},'MVO'),/Unique/);
   assert.equal(seen.length,1);
+});
+
+test('media diagnostics classify direct formats and hide all signed URL values',()=>{
+  const doc={channels:[{title:'1080',stream_url:'https://cdn.example/path/private.m3u8?token=secret'},{title:'720',stream_url:'https://cdn.example/private.mp4#action'},{title:'480',stream_url:'http://cdn.example/file.mp4'},{title:'command',stream_url:'javascript:alert(1)'},{title:'multiple',stream_url:'https://a.example/x https://b.example/y'},{title:'credential',stream_url:'https://secret:pass@cdn.example/file.mp4'}]};
+  const formats=describeStreams(doc);
+  assert.equal(formats[0].format,'m3u8');assert.equal(formats[0].protocol,'https');assert.equal(formats[0].query,true);assert.equal(formats[0].plainUrl,true);
+  assert.equal(formats[1].fragment,true);assert.equal(formats[1].plainUrl,false);
+  assert.equal(formats[2].format,'mp4');assert.equal(formats[2].protocol,'http');
+  assert.ok(formats.slice(3).every(x=>x.protocol==='unknown'&&!x.plainUrl));
+  assert.doesNotMatch(JSON.stringify(formats),/secret|private|cdn\.example|token=/);
 });
