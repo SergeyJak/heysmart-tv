@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {bindExistingDevice,bindingChallenge,saveSession} from './filmix-bind.mjs';
+import {bindExistingDevice,bindingChallenge,saveSession,createBindingFlow} from './filmix-bind.mjs';
 import {readFxmlXml} from './fxml-xml.mjs';
 
 const device='02:00:00:00:00:01';
@@ -43,4 +43,21 @@ test('saved session is replaced atomically with private permissions',async t=>{
   await saveSession(dir,active.xml);await saveSession(dir,'new');
   const file=join(dir,'session.xml');assert.equal(await readFile(file,'utf8'),'new');
   if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o777,0o600);
+});
+
+test('browser binding returns only display code, retains device and never auto-polls',async()=>{
+  let t=1000;const calls=[],saved=[];
+  const flow=createBindingFlow({device,now:()=>t,request:async(link,id)=>{calls.push([link,id]);return calls.length===1?challenge:active;},save:async xml=>saved.push(xml)});
+  const first=await flow.begin();
+  assert.equal(first.state,'challenge');assert.equal(first.code,'AB12');assert.ok(!JSON.stringify(first).includes('token-refresh'));
+  assert.deepEqual(await flow.begin(),first);assert.equal(calls.length,1);assert.equal(saved.length,0);
+  assert.deepEqual(await flow.confirm(),{state:'active'});assert.equal(calls.length,2);
+  assert.ok(calls.every(x=>x[1]===device));assert.deepEqual(saved,[active.xml]);
+  await assert.rejects(flow.confirm(),e=>e.status===409);assert.equal(calls.length,2);
+});
+test('expired or cancelled browser challenge cannot refresh device session',async()=>{
+  let t=1000,calls=0;
+  const flow=createBindingFlow({device,now:()=>t,request:async()=>{calls++;return challenge;},save:async()=>{throw Error('must not save');}});
+  await flow.begin();t+=600001;await assert.rejects(flow.confirm(),e=>e.status===409);assert.equal(calls,1);
+  await flow.begin();await flow.cancel();await assert.rejects(flow.confirm(),e=>e.status===409);assert.equal(calls,2);
 });
