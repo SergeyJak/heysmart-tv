@@ -35,3 +35,17 @@ test('probe rejects non-XML and oversized responses',async()=>{
   await assert.rejects(createCatalogProbe(device,async()=>response('html','text/html')).home(session),/content type/);
   await assert.rejects(createCatalogProbe(device,async()=>response(' '.repeat(512*1024+1))).home(session),/exceeds limit/);
 });
+
+test('film detail probe follows only a unique poster-bearing card and summarizes fields without URL values',async()=>{
+  const seen=[];
+  const probe=createCatalogProbe(device,async(url)=>{seen.push(url);return response('<channels><channel><title>HD</title><stream_url>https://media.example/private-token</stream_url></channel></channels>');});
+  const page={channels:[{title:'Genre',playlist_url:'/fork/genre'},{title:'Film',logo_30x30:'https://img.example/cover',playlist_url:'/fork/details/example'},{title:'Stream',logo_30x30:'https://img.example/cover',stream_url:'https://media.example/demo',playlist_url:'/fork/details/other'}]};
+  const result=await probe.filmDetails(page,'Film');
+  assert.equal(seen.length,1);assert.equal(new URL(seen[0]).searchParams.get('box_mac'),device);
+  assert.equal(describeCatalog(result).streams,1);
+  assert.ok(!JSON.stringify(describeCatalog(result)).includes('private-token'));
+  await assert.rejects(probe.filmDetails(page,'Genre'),/Unique/);
+  await assert.rejects(probe.filmDetails(page,'Stream'),/Unique/);
+  await assert.rejects(probe.filmDetails({channels:[page.channels[1],page.channels[1]]},'Film'),/Unique/);
+  assert.equal(seen.length,1);
+});
