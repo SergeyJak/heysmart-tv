@@ -4,8 +4,8 @@ import {pathToFileURL} from 'node:url';
 
 const DEMO = Object.freeze({id:'demo-flower',title:'Тестовое видео',description:'MDN CC0 · тест совместимости HTML5',sources:[{label:'MP4',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4'},{label:'WebM',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]});
 export function createPlayerLab({preview=null}={}) {
-  if(preview&&(!/^[a-f0-9]{64}$/.test(preview.key)||!Array.isArray(preview.items)||!preview.items.length))throw new Error('Invalid private preview');
-  const origins=preview?[...new Set(preview.items.flatMap(item=>item.sources.map(source=>{const url=new URL(source.url);if(url.protocol!=='https:'||url.username||url.password||url.hash)throw new Error('Invalid preview source');return url.origin;})))].join(' '):'https://interactive-examples.mdn.mozilla.net';
+  if(preview&&(!/^[a-f0-9]{64}$/.test(preview.key)||(!preview.catalog&&(!Array.isArray(preview.items)||!preview.items.length))))throw new Error('Invalid private preview');
+  const origins=preview?.catalog?'https:':preview?[...new Set(preview.items.flatMap(item=>item.sources.map(source=>{const url=new URL(source.url);if(url.protocol!=='https:'||url.username||url.password||url.hash)throw new Error('Invalid preview source');return url.origin;})))].join(' '):'https://interactive-examples.mdn.mozilla.net';
   const routes=new Map([
     ['/',['player.html','text/html']],
     ['/player.js',['player.js','text/javascript']],
@@ -22,6 +22,19 @@ export function createPlayerLab({preview=null}={}) {
         res.writeHead(303,{...headers,Location:'/', 'Set-Cookie':'cinema_preview='+preview.key+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200'});res.end();return;
       }
       if(!(req.headers.cookie||'').split(';').map(s=>s.trim()).includes('cinema_preview='+preview.key))return send(403,'text/plain','Open the private preview link first');
+    }
+    if(preview?.catalog){
+      const match=/^\/catalog\/(page|play)\/([a-f0-9]{32})$/.exec(req.url);
+      if(req.url==='/catalog.json'||match){
+        try{
+          const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):{provider:'filmix-catalog',page:await preview.catalog.home()};
+          return send(200,'application/json',JSON.stringify(body));
+        }catch(error){
+          const code=[404,409,429,502].includes(error.status)?error.status:502;
+          if(code===429)headers['Retry-After']=String(error.retryAfter||3600);
+          return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите позже.':code===409?'Запрос уже выполняется.':code===404?'Раздел не найден.':'Каталог или видео недоступны.',retryAfter:code===429?(error.retryAfter||3600):undefined}));
+        }
+      }
     }
     if(req.url==='/catalog.json')return send(200,'application/json',JSON.stringify(preview?{provider:'filmix-preview',items:preview.items}:{provider:'demo',items:[DEMO]}));
     const route=routes.get(req.url);
