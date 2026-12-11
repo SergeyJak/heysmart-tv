@@ -105,8 +105,10 @@ try{
     try{
       await tab.route(url,async route=>{nativeRequests++;return route.fulfill({status:429,headers:{'retry-after':'36000'},body:''});});
       await tab.goto('http://127.0.0.1:'+failureServer.address().port+'/open/'+key);
+      const note=tab.waitForResponse(r=>r.url().endsWith('/media-failure')&&r.request().method()==='POST');
       await tab.locator('#titles button').first().click();
       await until(tab,()=>document.querySelector('#status').textContent.includes('защитная пауза'));
+      assert.equal((await note).status(),200);
       assert.equal(await tab.locator('video').getAttribute('src'),null);
       assert.equal(await tab.locator('#retry').isDisabled(),true);
       assert.equal(await tab.locator('#source').isDisabled(),true);
@@ -125,4 +127,53 @@ try{
     }
   }
   console.log('Cinema player: native failure stops all further playback in both private modes');
+  // Opening a preview does not grant future loads after another tool sets a pause.
+  const movie='https://media.example.test/movie.webm';
+  const alternative='https://media.example.test/alternative.webm';
+  let blocked=false,reported=0,readiness=0,mediaLoads=0;
+  const previewProvider={
+    assertReady:async()=>{readiness++;if(blocked)throw Object.assign(Error('hold'),{status:429,retryAfter:36000});},
+    recordMediaFailure:async()=>{reported++;return 36000;}
+  };
+  const sharedServer=createPlayerLab({preview:{key,provider:previewProvider,items:[{
+    id:qualityId,title:'Автозапуск',description:'Видео',sources:[{label:'720p',url:movie},{label:'480p',url:alternative}]
+  }]}});
+  sharedServer.listen(0,'127.0.0.1');await once(sharedServer,'listening');
+  const sharedTab=await browser.newPage();
+  try{
+    await sharedTab.addInitScript(()=>{
+      let first=true;
+      const real=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){
+        if(first){first=false;return Promise.reject(new DOMException('Gesture required','NotAllowedError'));}
+        return real.call(this);
+      };
+    });
+    await sharedTab.route('https://media.example.test/**',async route=>{
+      mediaLoads++;
+      return route.fulfill({status:200,contentType:'video/webm',body:clip});
+    });
+    await sharedTab.goto('http://127.0.0.1:'+sharedServer.address().port+'/open/'+key);
+    await sharedTab.locator('#titles button').first().click();
+    await until(sharedTab,()=>document.querySelector('#status').textContent.includes('заблокировал автозапуск'));
+    assert.equal(reported,0);
+    assert.equal(await sharedTab.locator('#toggle').isDisabled(),false);
+    await sharedTab.locator('#toggle').click();
+    await until(sharedTab,()=>document.querySelector('video').currentTime>.25);
+    await sharedTab.locator('#toggle').click();
+    assert.equal(await sharedTab.locator('video').evaluate(video=>video.paused),true);
+    blocked=true;
+    const before=mediaLoads,checks=readiness;
+    await sharedTab.locator('#source').click();
+    await until(sharedTab,()=>document.querySelector('#status').textContent.includes('приостановлены'));
+    assert.equal(await sharedTab.locator('video').getAttribute('src'),null);
+    assert.equal(await sharedTab.locator('#retry').isDisabled(),true);
+    assert.equal(mediaLoads,before);
+    assert.equal(readiness,checks+1);
+    assert.equal(reported,0);
+  }finally{
+    await sharedTab.close();
+    await new Promise(resolve=>sharedServer.close(resolve));
+  }
+  console.log('Cinema player: autoplay grant and fresh shared-pause check before manual media');
 }finally{try{if(browser)await browser.close();}finally{await new Promise(resolve=>server.close(resolve));}}

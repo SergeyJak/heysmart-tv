@@ -31,8 +31,8 @@ export function createPlayerLab({preview=null}={}) {
       try{return send(200,'application/json',JSON.stringify({pauseSeconds:await preview.provider.recordMediaFailure()}));}
       catch(error){return send(error.status===409?409:503,'application/json',JSON.stringify({error:'Не удалось записать паузу на сервере.'}));}
     }
-    if(req.method==='GET'&&preview?.provider&&['/media-ready','/catalog.json'].includes(req.url)){
-      try{await preview.provider.assertReady();}
+    if(req.method==='GET'&&preview&&['/media-ready','/catalog.json'].includes(req.url)){
+      try{if(preview.provider)await preview.provider.assertReady();}
       catch(error){
         const code=error.status===429?429:error.status===409?409:503;
         if(code===429)headers['Retry-After']=String(error.retryAfter);
