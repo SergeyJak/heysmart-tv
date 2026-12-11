@@ -48,12 +48,12 @@ try{
   assert.equal(await page.locator('video').getAttribute('src'),null);
   assert.equal(await page.evaluate(()=>document.activeElement.parentNode.id),'titles');
   console.log('Cinema player: failed-source recovery, real WebM playback, remote pause/seek/exit OK');
-  const filmId='1'.repeat(32),voiceId='2'.repeat(32),qualityId='3'.repeat(32),key='b'.repeat(64);
+  const filmId='1'.repeat(32),voiceId='2'.repeat(32),qualityId='3'.repeat(32),secondQualityId='5'.repeat(32),key='b'.repeat(64);
   const calls=[];
   const catalog={
     home:async()=>({kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
-    navigate:async id=>{calls.push(id);return id===filmId?{kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]};},
-    play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:'720p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
+    navigate:async id=>{calls.push(id);return id===filmId?{kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
+    play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
   };
   const privateServer=createPlayerLab({preview:{key,catalog}});
   privateServer.listen(0,'127.0.0.1');await once(privateServer,'listening');
@@ -68,6 +68,14 @@ try{
     await page.getByRole('button',{name:'720p',exact:true}).waitFor();await page.keyboard.press('Enter');
     await until(page,()=>document.querySelector('video').currentTime>.25);
     assert.deepEqual(calls,[filmId,voiceId,qualityId]);
+    await page.locator('#forward').click();
+    await until(page,()=>document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+    await page.locator('#source').click();
+    await until(page,()=>document.querySelector('#source').textContent==='480p'&&document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+    assert.deepEqual(calls,[filmId,voiceId,qualityId,secondQualityId]);
+    await until(page,()=>document.querySelector('#overlay').classList.contains('controls-hidden'),8000);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('#overlay').evaluate(e=>e.classList.contains('controls-hidden')),false);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
