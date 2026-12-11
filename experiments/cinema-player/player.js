@@ -27,13 +27,14 @@ video.addEventListener('error',function(){if(item&&video.getAttribute('src')){st
 el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){if(item&&!mediaFailed)start(source,returnTime||video.currentTime);};el('source').onclick=function(){if(item)start((source+1)%item.sources.length,returnTime||video.currentTime);};el('back').onclick=close;
 document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
 var currentPage=null,history=[],busy=false,blockedUntil=0;
-var search=document.createElement('input'), backPage=document.createElement('button'), heading=catalog.querySelector('section h2');
+var search=document.createElement('input'), backPage=document.createElement('button'), categoriesButton=document.createElement('button'), heading=catalog.querySelector('section h2');
+categoriesButton.textContent='Категории';categoriesButton.hidden=true;categoriesButton.className='category-launch';
 search.type='search';search.placeholder='Найти фильм в списке';search.setAttribute('aria-label','Поиск в текущем списке');search.hidden=true;
 backPage.textContent='Назад';backPage.hidden=true;
-heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
+heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
 function requestPage(path,done){
-  if(busy)return;
+  if(busy||bindingBusy)return;
   if(Date.now()<blockedUntil){catalogSay('Ограничение запросов: осталось '+Math.ceil((blockedUntil-Date.now())/60000)+' мин.');return;}
   busy=true;catalogSay('Загрузка…');
   var req=new XMLHttpRequest();req.open('GET',path);req.timeout=30000;
@@ -51,26 +52,32 @@ function requestPage(path,done){
 }
 function renderPage(page,focusId,query){
   currentPage=page;heading.textContent=page.title;
-  backPage.hidden=!history.length;search.hidden=page.kind!=='films';search.value=query||'';
-  var titles=el('titles');titles.className=page.kind==='films'?'film-grid':'option-list';titles.textContent='';
+  backPage.hidden=!history.length;categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';search.value=query||'';
+  var titles=el('titles');titles.className=page.kind==='films'||page.kind==='browse'?'film-grid':'option-list';titles.textContent='';
   var filter=search.value.toLowerCase().replace(/ё/g,'е').trim();
   var shown=0,focus=null;
   page.items.forEach(function(entry){
     if(filter&&entry.title.toLowerCase().replace(/ё/g,'е').indexOf(filter)<0)return;
     var b=document.createElement('button');b.setAttribute('data-entry',entry.id);b.className='film-card';
-    var title=document.createElement('strong');title.textContent=entry.title;b.appendChild(title);
-    if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;b.appendChild(desc);}
+    if(entry.poster){
+      var img=document.createElement('img');img.className='film-poster';img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
+      img.onerror=function(){img.hidden=true;b.classList.remove('has-poster');};b.classList.add('has-poster');img.src=entry.poster;b.appendChild(img);
+    }
+    var info=document.createElement('div');info.className='film-info';b.appendChild(info);
+    var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
+    if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;info.appendChild(desc);}
     b.onclick=function(){
       if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
       else requestPage('/catalog/page/'+entry.id,function(next){history.push({page:page,id:entry.id,query:search.value});renderPage(next);});
     };
     titles.appendChild(b);shown++;if(entry.id===focusId)focus=b;
   });
-  catalogSay(page.kind==='films'?'Фильмы: '+shown+' / '+page.items.length:page.kind==='voices'?'Выберите озвучку':'Выберите качество');
+  catalogSay(page.kind==='films'||page.kind==='browse'?'Найдено: '+shown+' / '+page.items.length:page.kind==='voices'?'Выберите озвучку':page.kind==='sections'?'Выберите категорию':'Выберите качество');
   if(focus)focus.focus();else if(document.activeElement!==search){if(titles.firstChild)titles.firstChild.focus();else if(!backPage.hidden)backPage.focus();}
 }
 function goBack(){if(busy||!history.length)return;var previous=history.pop();renderPage(previous.page,previous.id,previous.query);}
 backPage.onclick=goBack;
+categoriesButton.onclick=function(){if(!currentPage)return;requestPage('/catalog/categories',function(next){history.push({page:currentPage,id:null,query:search.value});renderPage(next);});};
 search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
 document.addEventListener('keydown',function(e){
   if(e.defaultPrevented||!catalogMode||item||!bindPanel.hidden)return;
@@ -79,7 +86,7 @@ document.addEventListener('keydown',function(e){
   if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
   var horizontal=k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39,vertical=k==='ArrowUp'||k==='ArrowDown'||c===38||c===40;
   if(!horizontal&&!vertical)return;
-  var candidates=[bindButton,backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
+  var candidates=[bindButton,categoriesButton,backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
   var from=document.activeElement;if(candidates.indexOf(from)<0){if(candidates.length)candidates[0].focus();return;}
   var r=from.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,best=null,score=Infinity;
   var sign=k==='ArrowLeft'||k==='ArrowUp'||c===37||c===38?-1:1;
