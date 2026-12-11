@@ -73,7 +73,7 @@ function goBack(){if(busy||!history.length)return;var previous=history.pop();ren
 backPage.onclick=goBack;
 search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
 document.addEventListener('keydown',function(e){
-  if(e.defaultPrevented||!catalogMode||item||document.activeElement===bindButton||bindPanel.contains(document.activeElement))return;
+  if(e.defaultPrevented||!catalogMode||item||!bindPanel.hidden)return;
   var k=e.key,c=e.keyCode;
   if(k==='Escape'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009||(k==='Backspace'&&document.activeElement!==search)){e.preventDefault();goBack();return;}
   if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
@@ -102,15 +102,15 @@ function showBinding(message){bindPanel.hidden=false;bindMessage.textContent=mes
 function bindingAction(action){
   if(bindingBusy||busy)return;
   bindingBusy=true;bindButton.disabled=bindConfirm.disabled=bindCancel.disabled=true;
-  showBinding('Проверяем привязку…');
+  if(action!=='cancel')showBinding('Проверяем привязку…');
   var req=new XMLHttpRequest();req.open('POST','/binding/'+action);req.setRequestHeader('X-Cinema-Action','bind');req.timeout=30000;
   function finish(){bindingBusy=false;bindButton.disabled=bindConfirm.disabled=bindCancel.disabled=false;}
-  function fail(){finish();showBinding('Привязка недоступна. Повторите позже.');}
+  function fail(){finish();if(action!=='cancel')showBinding('Привязка недоступна. Повторите позже.');}
   req.onerror=fail;req.ontimeout=fail;
   req.onload=function(){finish();try{
     var data=JSON.parse(req.responseText);
-    if(req.status!==200){bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;showBinding(data.error||'Привязка недоступна.');return;}
     if(action==='cancel'){bindPanel.hidden=true;bindButton.focus();return;}
+    if(req.status!==200){bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;showBinding(data.error||'Привязка недоступна.');return;}
     if(data.state==='challenge'){
       showBinding('Введите этот код в своём аккаунте Filmix, затем подтвердите здесь.');
       bindCode.textContent=data.code;bindCode.hidden=false;
@@ -124,7 +124,8 @@ function bindingAction(action){
 }
 bindButton.onclick=function(){bindingAction('begin');};
 bindConfirm.onclick=function(){bindingAction('confirm');};
-bindCancel.onclick=function(){bindingAction('cancel');};
+bindCancel.onclick=function(){bindPanel.hidden=true;bindButton.focus();bindingAction('cancel');bindPanel.hidden=true;};
+bindPanel.addEventListener('keydown',function(e){var k=e.key;if(k==='Escape'||k==='BrowserBack'||e.keyCode===461||e.keyCode===10009){e.preventDefault();bindCancel.click();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].indexOf(k)<0)return;var controls=[bindLink,bindConfirm,bindCancel].filter(function(b){return !b.hidden&&!b.disabled;});if(!controls.length)return;e.preventDefault();var pos=controls.indexOf(document.activeElement);controls[(Math.max(0,pos)+(k==='ArrowLeft'||k==='ArrowUp'?-1:1)+controls.length)%controls.length].focus();});
 var bindStatus=new XMLHttpRequest();bindStatus.open('GET','/binding/status');bindStatus.onload=function(){if(bindStatus.status===200)bindButton.hidden=false;};bindStatus.send();
 var xhr=new XMLHttpRequest();xhr.open('GET','/catalog.json');xhr.timeout=10000;
 function failure(){el('catalog-status').textContent='Каталог недоступен. Перезагрузите страницу.';}
