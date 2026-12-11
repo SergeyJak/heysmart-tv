@@ -35,8 +35,8 @@ export function createPlayerLab({preview=null}={}) {
       try{if(preview.provider)await preview.provider.assertReady();}
       catch(error){
         const code=error.status===429?429:error.status===409?409:503;
-        if(code===429)headers['Retry-After']=String(error.retryAfter);
-        return send(code,'application/json',JSON.stringify({error:'Запросы к провайдеру приостановлены.',retryAfter:code===429?error.retryAfter:undefined}));
+        if((code===429||code===503)&&error.retryAfter)headers['Retry-After']=String(error.retryAfter);
+        return send(code,'application/json',JSON.stringify({error:code===503&&error.retryAfter?'Короткая пауза после ошибки воспроизведения.':'Запросы к провайдеру приостановлены.',retryAfter:code===429||code===503?error.retryAfter:undefined}));
       }
       if(req.url==='/media-ready')return send(200,'application/json','{}');
     }
@@ -45,9 +45,9 @@ export function createPlayerLab({preview=null}={}) {
       if(req.headers.origin!=='http://127.0.0.1:'+req.socket.localPort||req.headers['x-cinema-action']!=='bind')return send(403,'text/plain','Private binding');
       try{return send(200,'application/json',JSON.stringify(await preview.binding[bindRoute[1]]()));}
       catch(error){
-        const code=error.status===429?429:error.status===409?409:502;
-        if(code===429)headers['Retry-After']=String(error.retryAfter||3600);
-        return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите после Retry-After.':code===409?'Подтверждение не получено или код истёк.':'Привязка недоступна.',retryAfter:code===429?(error.retryAfter||3600):undefined}));
+        const code=error.status===429?429:error.status===409?409:error.status===503?503:502;
+        if(code===429||code===503&&error.retryAfter)headers['Retry-After']=String(error.retryAfter||3600);
+        return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите после Retry-After.':code===409?'Подтверждение не получено или код истёк.':code===503?'Короткая пауза после ошибки воспроизведения.':'Привязка недоступна.',retryAfter:code===429?(error.retryAfter||3600):code===503?error.retryAfter:undefined}));
       }
     }
     if(req.url==='/binding/status'&&preview?.binding)return send(200,'application/json',JSON.stringify({enabled:true}));
@@ -58,9 +58,9 @@ export function createPlayerLab({preview=null}={}) {
           const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):req.url==='/catalog/categories'?await preview.catalog.categories():{provider:'filmix-catalog',page:await preview.catalog.home()};
           return send(200,'application/json',JSON.stringify(body));
         }catch(error){
-          const code=[404,409,429,502].includes(error.status)?error.status:502;
+          const code=[404,409,429,502,503].includes(error.status)?error.status:502;
           if(code===429)headers['Retry-After']=String(error.retryAfter||3600);
-          return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите позже.':code===409?'Запрос уже выполняется.':code===404?'Раздел не найден.':'Каталог или видео недоступны.',retryAfter:code===429?(error.retryAfter||3600):undefined}));
+          return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите позже.':code===409?'Запрос уже выполняется.':code===404?'Раздел не найден.':code===503?'Короткая пауза после ошибки воспроизведения.':'Каталог или видео недоступны.',retryAfter:code===429?(error.retryAfter||3600):code===503?error.retryAfter:undefined}));
         }
       }
     }
