@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright';
+import {createPlayerLab} from '../experiments/cinema-player/lab.mjs';
+
+// Generate a reproducible 25-second fixture without external network access.
+const tmp=mkdtempSync(join(tmpdir(),'cinema-fixture-'));let clip;
+try{const file=join(tmp,'clip.webm');execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=64x64:r=10:d=25','-c:v','libvpx','-an',file]);clip=readFileSync(file);}finally{rmSync(tmp,{recursive:true,force:true});}
+async function until(page,predicate,timeout=10000){const end=Date.now()+timeout;while(Date.now()<end){if(await page.evaluate(predicate))return;await delay(100);}throw new Error('Timed out: '+predicate.toString());}
+const server=createPlayerLab();server.listen(0,'127.0.0.1');await once(server,'listening');
+let browser;
+try{
+  browser=await chromium.launch();
+  const page=await browser.newPage({viewport:{width:1280,height:720}});
+  const base='http://127.0.0.1:'+server.address().port;
+  let mp4=0,webm=0;
+  await page.route('https://interactive-examples.mdn.mozilla.net/**',async route=>{
+    if(route.request().url().endsWith('.mp4')){mp4++;return route.abort();}
+    webm++;
+    const range=/^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range||'');
+    if(!range)return route.fulfill({status:200,contentType:'video/webm',headers:{'accept-ranges':'bytes','content-length':String(clip.length)},body:clip});
+    const start=Number(range[1]),end=Math.min(range[2]?Number(range[2]):clip.length-1,clip.length-1);
+    if(start>end)return route.fulfill({status:416,headers:{'content-range':'bytes */'+clip.length}});
+    return route.fulfill({status:206,contentType:'video/webm',headers:{'accept-ranges':'bytes','content-range':'bytes '+start+'-'+end+'/'+clip.length,'content-length':String(end-start+1)},body:clip.subarray(start,end+1)});
+  });
+  await page.goto(base);
+  await until(page,()=>document.activeElement.parentNode.id==='titles');
+  await page.keyboard.press('Enter');
+  await until(page,()=>!document.querySelector('#playback').hidden);
+  await until(page,()=>document.querySelector('#status').textContent.includes('Ошибка')||document.querySelector('#status').textContent.includes('Не удалось'));
+  assert.ok(mp4>0);
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'source');
+  await page.keyboard.press('Enter');
+  await until(page,()=>document.querySelector('video').currentTime>.25);
+  assert.ok(webm>0);
+  await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');
+  await until(page,()=>document.querySelector('video').paused);
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
+  await until(page,()=>document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#playback').isVisible(),false);
+  assert.equal(await page.locator('video').getAttribute('src'),null);
+  assert.equal(await page.evaluate(()=>document.activeElement.parentNode.id),'titles');
+  console.log('Cinema player: failed-source recovery, real WebM playback, remote pause/seek/exit OK');
+  const filmId='1'.repeat(32),voiceId='2'.repeat(32),qualityId='3'.repeat(32),secondQualityId='5'.repeat(32),key='b'.repeat(64);
+  const calls=[];
+  const catalog={
+    home:async()=>({kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
+    navigate:async id=>{calls.push(id);return id===filmId?{kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
+    play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
+  };
+  const privateServer=createPlayerLab({preview:{key,catalog}});
+  privateServer.listen(0,'127.0.0.1');await once(privateServer,'listening');
+  try{
+    await page.goto('http://127.0.0.1:'+privateServer.address().port+'/open/'+key);
+    await page.locator('#titles button').first().waitFor();
+    assert.equal(await page.locator('#titles button').count(),2);
+    const originalCard=await page.locator('#titles button').first().elementHandle();
+    await page.locator('input[type=search]').fill('тестовый');
+    assert.equal(await page.locator('#titles button:visible').count(),1);
+    assert.equal(await originalCard.evaluate(card=>card===document.querySelector('#titles button')),true);
+    await page.locator('#titles button').first().focus();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'720p',exact:true}).waitFor();await page.keyboard.press('Enter');
+    await until(page,()=>document.querySelector('video').currentTime>.25);
+    assert.deepEqual(calls,[filmId,voiceId,qualityId]);
+    await page.locator('#forward').click();
+    await until(page,()=>document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+    await page.locator('#source').click();
+    await until(page,()=>document.querySelector('#source').textContent==='480p'&&document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+    assert.deepEqual(calls,[filmId,voiceId,qualityId,secondQualityId]);
+    await until(page,()=>document.querySelector('#overlay').classList.contains('controls-hidden'),8000);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('#overlay').evaluate(e=>e.classList.contains('controls-hidden')),false);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('input[type=search]').inputValue(),'тестовый');
+    assert.equal(await page.locator('#titles button:visible').count(),1);
+    console.log('Cinema catalog: local filtering, voice/quality navigation, direct playback and return focus OK');
+  }finally{await new Promise(resolve=>privateServer.close(resolve));}
+  // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
+  for(const mode of ['catalog','preview']){
+    const url='https://media.example.test/blocked.mp4';
+    const item={id:qualityId,title:'Тест 429',description:'Видео',sources:[{label:'720p',url}]};
+    let nativeRequests=0,reported=0,playRequests=0;
+    const provider={
+      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:503,retryAfter:30});},
+      recordMediaFailure:async()=>{reported++;return 30;}
+    };
+    const failureCatalog={
+      home:async()=>({kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]}),
+      play:async()=>{playRequests++;return item;}
+    };
+    const modeConfig=mode==='catalog'?{catalog:failureCatalog}:{items:[item]};
+    const failureServer=createPlayerLab({preview:{key,provider,...modeConfig}});
+    failureServer.listen(0,'127.0.0.1');await once(failureServer,'listening');
+    const tab=await browser.newPage();
+    try{
+      await tab.route(url,async route=>{nativeRequests++;return route.fulfill({status:429,headers:{'retry-after':'36000'},body:''});});
+      await tab.goto('http://127.0.0.1:'+failureServer.address().port+'/open/'+key);
+      const note=tab.waitForResponse(r=>r.url().endsWith('/media-failure')&&r.request().method()==='POST');
+      await tab.locator('#titles button').first().click();
+      await until(tab,()=>document.querySelector('#status').textContent.includes('защитная пауза'));
+      assert.equal((await note).status(),200);
+      assert.equal(await tab.locator('video').getAttribute('src'),null);
+      assert.equal(await tab.locator('#retry').isDisabled(),true);
+      assert.equal(await tab.locator('#source').isDisabled(),true);
+      await tab.locator('#back').click();
+      await tab.locator('#titles button').first().click();
+      assert.equal(await tab.locator('#playback').isVisible(),false);
+      await tab.reload();
+      assert.match(await tab.locator('#catalog-status').textContent(),/приостановлены/);
+      assert.equal(await tab.locator('#titles button').count(),0);
+      assert.equal(nativeRequests,1);
+      assert.equal(playRequests,mode==='catalog'?1:0);
+      assert.equal(reported,1);
+    }finally{
+      await tab.close();
+      await new Promise(resolve=>failureServer.close(resolve));
+    }
+  }
+  console.log('Cinema player: ambiguous native failure stops playback and applies short anti-burst pause in both private modes');
+  // Decode failures are not rate limits. Simulate a native code 3 and recover only on explicit quality change.
+  const decodeMovie='https://media.example.test/decode.webm',decodeAlternative='https://media.example.test/other.webm';
+  let decodeNotes=0,decodeLoads=0;
+  const decodeServer=createPlayerLab({preview:{key,provider:{assertReady:async()=>{},recordMediaFailure:async()=>{decodeNotes++;return 30;}},items:[{
+    id:qualityId,title:'Декодирование',description:'Видео',sources:[{label:'720p',url:decodeMovie},{label:'480p',url:decodeAlternative}]
+  }]}});
+  decodeServer.listen(0,'127.0.0.1');await once(decodeServer,'listening');
+  const decodeTab=await browser.newPage();
+  try{
+    await decodeTab.route('https://media.example.test/**',async route=>{
+      decodeLoads++;
+      return route.fulfill({status:200,contentType:'video/webm',body:clip});
+    });
+    await decodeTab.goto('http://127.0.0.1:'+decodeServer.address().port+'/open/'+key);
+    await decodeTab.locator('#titles button').first().click();
+    await until(decodeTab,()=>document.querySelector('video').currentTime>.25);
+    await decodeTab.evaluate(()=>{
+      const video=document.querySelector('video');
+      Object.defineProperty(video,'error',{configurable:true,value:{code:3}});
+      video.dispatchEvent(new Event('error'));
+      delete video.error;
+    });
+    assert.match(await decodeTab.locator('#status').textContent(),/декодирования/);
+    assert.equal(await decodeTab.locator('video').getAttribute('src'),null);
+    assert.equal(await decodeTab.locator('#source').isDisabled(),false);
+    assert.equal(await decodeTab.locator('#retry').isDisabled(),true);
+    assert.equal(decodeNotes,0);
+    const before=decodeLoads;
+    await decodeTab.locator('#source').click();
+    await until(decodeTab,()=>document.querySelector('#source').textContent==='480p'&&document.querySelector('video').currentTime>.25);
+    assert.ok(decodeLoads>before);
+    assert.equal(decodeNotes,0);
+  }finally{
+    await decodeTab.close();
+    await new Promise(resolve=>decodeServer.close(resolve));
+  }
+  console.log('Cinema player: decode failure offers explicit quality change without global pause');
+  // Opening a preview does not grant future loads after another tool sets a pause.
+  const movie='https://media.example.test/movie.webm';
+  const alternative='https://media.example.test/alternative.webm';
+  let blocked=false,reported=0,readiness=0,mediaLoads=0;
+  const previewProvider={
+    assertReady:async()=>{readiness++;if(blocked)throw Object.assign(Error('hold'),{status:429,retryAfter:36000});},
+    recordMediaFailure:async()=>{reported++;return 36000;}
+  };
+  const sharedServer=createPlayerLab({preview:{key,provider:previewProvider,items:[{
+    id:qualityId,title:'Автозапуск',description:'Видео',sources:[{label:'720p',url:movie},{label:'480p',url:alternative}]
+  }]}});
+  sharedServer.listen(0,'127.0.0.1');await once(sharedServer,'listening');
+  const sharedTab=await browser.newPage();
+  try{
+    await sharedTab.addInitScript(()=>{
+      let first=true;
+      const real=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){
+        if(first){first=false;return Promise.reject(new DOMException('Gesture required','NotAllowedError'));}
+        return real.call(this);
+      };
+    });
+    await sharedTab.route('https://media.example.test/**',async route=>{
+      mediaLoads++;
+      return route.fulfill({status:200,contentType:'video/webm',body:clip});
+    });
+    await sharedTab.goto('http://127.0.0.1:'+sharedServer.address().port+'/open/'+key);
+    await sharedTab.locator('#titles button').first().click();
+    await until(sharedTab,()=>document.querySelector('#status').textContent.includes('заблокировал автозапуск'));
+    assert.equal(reported,0);
+    assert.equal(await sharedTab.locator('#toggle').isDisabled(),false);
+    await sharedTab.locator('#toggle').click();
+    await until(sharedTab,()=>document.querySelector('video').currentTime>.25);
+    await sharedTab.locator('#toggle').click();
+    assert.equal(await sharedTab.locator('video').evaluate(video=>video.paused),true);
+    blocked=true;
+    const before=mediaLoads,checks=readiness;
+    await sharedTab.locator('#source').click();
+    await until(sharedTab,()=>document.querySelector('#status').textContent.includes('приостановлены'));
+    assert.equal(await sharedTab.locator('video').getAttribute('src'),null);
+    assert.equal(await sharedTab.locator('#retry').isDisabled(),true);
+    assert.equal(mediaLoads,before);
+    assert.equal(readiness,checks+1);
+    assert.equal(reported,0);
+  }finally{
+    await sharedTab.close();
+    await new Promise(resolve=>sharedServer.close(resolve));
+  }
+  console.log('Cinema player: autoplay grant and fresh shared-pause check before manual media');
+}finally{try{if(browser)await browser.close();}finally{await new Promise(resolve=>server.close(resolve));}}
