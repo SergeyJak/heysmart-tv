@@ -20,7 +20,7 @@ async function publicHead(url){
     req.on('error',reject);req.end();
   });
 }
-export async function probeMediaHttps(doc,title,head=publicHead){
+export function mediaHttpsUrl(doc,title){
   const matches=doc.channels.filter(c=>c.title===title&&typeof c.stream_url==='string');
   if(matches.length!==1)throw new Error('Unique media quality required');
   const value=matches[0].stream_url.trim();
@@ -28,6 +28,10 @@ export async function probeMediaHttps(doc,title,head=publicHead){
   let u;try{u=new URL(value);}catch{throw new Error('Unsupported media descriptor');}
   if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.port||u.hash||!u.pathname.toLowerCase().endsWith('.mp4')||u.hostname.includes(':')||(isIP(u.hostname)&&!isPublicIPv4(u.hostname)))throw new Error('Unsupported media descriptor');
   u.protocol='https:';
+  return u;
+}
+export async function probeMediaHttps(doc,title,head=publicHead){
+  const u=mediaHttpsUrl(doc,title);
   try{
     const result=await head(u);
     return {title,transport:'https',...result};
