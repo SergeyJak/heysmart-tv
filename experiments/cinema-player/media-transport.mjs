@@ -14,7 +14,9 @@ async function publicHead(url){
   return new Promise((resolve,reject)=>{
     const req=request(url,{method:'HEAD',agent:false,family:4,autoSelectFamily:false,signal:AbortSignal.timeout(10000),lookup:(_host,options,cb)=>options.all?cb(null,[{address:ip,family:4}]):cb(null,ip,4)},res=>{
       const type=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase();
-      resolve({status:res.statusCode,contentType:type==='video/mp4'||type==='application/octet-stream'?type:'other',byteRanges:String(res.headers['accept-ranges']||'').toLowerCase()==='bytes'});
+      const result={status:res.statusCode,contentType:type==='video/mp4'||type==='application/octet-stream'?type:'other',byteRanges:String(res.headers['accept-ranges']||'').toLowerCase()==='bytes'};
+      if(res.statusCode===429){const value=String(res.headers['retry-after']||'');const n=/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);result.retryAfter=Number.isFinite(n)?Math.max(1,n):3600;}
+      resolve(result);
       res.destroy();
     });
     req.on('error',reject);req.end();
