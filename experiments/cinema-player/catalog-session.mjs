@@ -32,9 +32,9 @@ export function posterUrl(value){
     return u.href;
   }catch{return '';}
 }
-export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMediaHttps,now=Date.now}={}){
+export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMediaHttps,now=Date.now,initialBlockedUntil=0,persistCooldown=async()=>{}}={}){
   const entries=new Map(),pages=new Map();
-  let first=null,rootPage=null,rootDoc=null,busy=false,blockedUntil=0;
+  let first=null,rootPage=null,rootDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
   function blocked(){
     const remaining=Math.ceil((blockedUntil-now())/1000);
     if(remaining>0)throw Object.assign(new Error('Сервер ограничил запросы. Повторите позже.'),{status:429,retryAfter:remaining});
@@ -45,7 +45,13 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
     busy=true;
     try{return await fn();}
     catch(error){
-      if(error.status===429)blockedUntil=now()+Math.max(1,error.retryAfter||3600)*1000;
+      if(error.status===429){
+        const seconds=Number(error.retryAfter);
+        const duration=Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds):3600;
+        const deadline=now()+duration*1000;
+        blockedUntil=Math.max(blockedUntil,Number.isSafeInteger(deadline)?deadline:Number.MAX_SAFE_INTEGER);
+        await persistCooldown(blockedUntil);
+      }
       throw error;
     }finally{busy=false;}
   }
