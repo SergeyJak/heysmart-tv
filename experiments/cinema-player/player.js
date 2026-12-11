@@ -73,13 +73,13 @@ function goBack(){if(busy||!history.length)return;var previous=history.pop();ren
 backPage.onclick=goBack;
 search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
 document.addEventListener('keydown',function(e){
-  if(e.defaultPrevented||!catalogMode||item)return;
+  if(e.defaultPrevented||!catalogMode||item||document.activeElement===bindButton||bindPanel.contains(document.activeElement))return;
   var k=e.key,c=e.keyCode;
   if(k==='Escape'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009||(k==='Backspace'&&document.activeElement!==search)){e.preventDefault();goBack();return;}
   if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
   var horizontal=k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39,vertical=k==='ArrowUp'||k==='ArrowDown'||c===38||c===40;
   if(!horizontal&&!vertical)return;
-  var candidates=[backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
+  var candidates=[bindButton,backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
   var from=document.activeElement;if(candidates.indexOf(from)<0){if(candidates.length)candidates[0].focus();return;}
   var r=from.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,best=null,score=Infinity;
   var sign=k==='ArrowLeft'||k==='ArrowUp'||c===37||c===38?-1:1;
@@ -88,6 +88,44 @@ document.addEventListener('keydown',function(e){
     if(primary<=1)return;var value=primary+secondary*3;if(value<score){score=value;best=b;}});
   if(best){e.preventDefault();best.focus();}
 });
+// Binding stays in the private browser session. No automatic registration or polling.
+var bindButton=document.createElement('button'),bindPanel=document.createElement('section'),bindMessage=document.createElement('p'),bindCode=document.createElement('strong'),bindLink=document.createElement('a'),bindConfirm=document.createElement('button'),bindCancel=document.createElement('button'),bindingBusy=false;
+bindButton.textContent='Привязка Filmix';bindButton.hidden=true;bindButton.className='bind-launch';
+bindPanel.hidden=true;bindPanel.className='binding-panel';
+bindPanel.setAttribute('aria-label','Привязка устройства');
+bindCode.className='binding-code';bindCode.hidden=true;
+bindLink.textContent='Открыть Filmix';bindLink.target='_blank';bindLink.rel='noopener noreferrer';bindLink.hidden=true;
+bindConfirm.textContent='Я ввёл код';bindConfirm.hidden=true;bindCancel.textContent='Закрыть';
+bindPanel.appendChild(bindMessage);bindPanel.appendChild(bindCode);bindPanel.appendChild(bindLink);bindPanel.appendChild(bindConfirm);bindPanel.appendChild(bindCancel);
+catalog.querySelector('header').appendChild(bindButton);heading.parentNode.insertBefore(bindPanel,heading);
+function showBinding(message){bindPanel.hidden=false;bindMessage.textContent=message;}
+function bindingAction(action){
+  if(bindingBusy||busy)return;
+  bindingBusy=true;bindButton.disabled=bindConfirm.disabled=bindCancel.disabled=true;
+  showBinding('Проверяем привязку…');
+  var req=new XMLHttpRequest();req.open('POST','/binding/'+action);req.setRequestHeader('X-Cinema-Action','bind');req.timeout=30000;
+  function finish(){bindingBusy=false;bindButton.disabled=bindConfirm.disabled=bindCancel.disabled=false;}
+  function fail(){finish();showBinding('Привязка недоступна. Повторите позже.');}
+  req.onerror=fail;req.ontimeout=fail;
+  req.onload=function(){finish();try{
+    var data=JSON.parse(req.responseText);
+    if(req.status!==200){bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;showBinding(data.error||'Привязка недоступна.');return;}
+    if(action==='cancel'){bindPanel.hidden=true;bindButton.focus();return;}
+    if(data.state==='challenge'){
+      showBinding('Введите этот код в своём аккаунте Filmix, затем подтвердите здесь.');
+      bindCode.textContent=data.code;bindCode.hidden=false;
+      bindLink.href=data.activationPage;bindLink.hidden=false;bindConfirm.hidden=false;bindConfirm.focus();
+    }else if(data.state==='active'){
+      bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;
+      showBinding('Устройство привязано. Обновите страницу для загрузки каталога.');
+      bindCancel.focus();
+    }
+  }catch(e){fail();}};req.send();
+}
+bindButton.onclick=function(){bindingAction('begin');};
+bindConfirm.onclick=function(){bindingAction('confirm');};
+bindCancel.onclick=function(){bindingAction('cancel');};
+var bindStatus=new XMLHttpRequest();bindStatus.open('GET','/binding/status');bindStatus.onload=function(){if(bindStatus.status===200)bindButton.hidden=false;};bindStatus.send();
 var xhr=new XMLHttpRequest();xhr.open('GET','/catalog.json');xhr.timeout=10000;
 function failure(){el('catalog-status').textContent='Каталог недоступен. Перезагрузите страницу.';}
 xhr.onerror=failure;xhr.ontimeout=failure;
