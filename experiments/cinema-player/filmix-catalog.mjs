@@ -5,14 +5,16 @@ import {randomBytes} from 'node:crypto';
 import {createPlayerLab} from './lab.mjs';
 import {createCatalogProbe} from './catalog-probe.mjs';
 import {createFilmCatalogSession} from './catalog-session.mjs';
+import {createBindingFlow,saveSession} from './filmix-bind.mjs';
 
 async function main(){
   const dir=join(homedir(),'.config','heysmart-cinema-lab');
   const device=(await readFile(join(dir,'device-id'),'utf8')).trim();
-  const session=await readFile(join(dir,'session.xml'),'utf8');
+  const session=await readFile(join(dir,'session.xml'),'utf8').catch(error=>{if(error.code==='ENOENT')return '<channels/>';throw error;});
   const catalog=createFilmCatalogSession(createCatalogProbe(device),session);
+  const binding=createBindingFlow({device,exclusive:catalog.runExclusive,save:async xml=>{await saveSession(dir,xml);catalog.replaceSession(xml);}});
   const key=randomBytes(32).toString('hex');
-  const server=createPlayerLab({preview:{key,catalog}});
+  const server=createPlayerLab({preview:{key,catalog,binding}});
   server.on('error',()=>{console.error('Private catalog cannot bind to port 8898');process.exitCode=1;});
   server.listen(8898,'127.0.0.1',()=>{
     console.log('Private film catalog: http://127.0.0.1:8898/open/'+key);
