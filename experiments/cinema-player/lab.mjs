@@ -15,14 +15,26 @@ export function createPlayerLab({preview=null}={}) {
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
-    if(req.method!=='GET')return send(405,'text/plain','Method not allowed');
+    const bindRoute=preview?.binding&&/^\/binding\/(begin|confirm|cancel)$/.exec(req.url);
+    if(req.method!=='GET'&&!(bindRoute&&req.method==='POST'))return send(405,'text/plain','Method not allowed');
     if(preview){
       if(req.headers.host!=='127.0.0.1:'+req.socket.localPort||req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Private preview');
-      if(req.url==='/open/'+preview.key){
+      if(req.method==='GET'&&req.url==='/open/'+preview.key){
         res.writeHead(303,{...headers,Location:'/', 'Set-Cookie':'cinema_preview='+preview.key+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200'});res.end();return;
       }
       if(!(req.headers.cookie||'').split(';').map(s=>s.trim()).includes('cinema_preview='+preview.key))return send(403,'text/plain','Open the private preview link first');
     }
+    if(bindRoute){
+      if(req.method!=='POST')return send(405,'text/plain','Method not allowed');
+      if(req.headers.origin!=='http://127.0.0.1:'+req.socket.localPort||req.headers['x-cinema-action']!=='bind')return send(403,'text/plain','Private binding');
+      try{return send(200,'application/json',JSON.stringify(await preview.binding[bindRoute[1]]()));}
+      catch(error){
+        const code=error.status===429?429:error.status===409?409:502;
+        if(code===429)headers['Retry-After']=String(error.retryAfter||3600);
+        return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите после Retry-After.':code===409?'Подтверждение не получено или код истёк.':'Привязка недоступна.',retryAfter:code===429?(error.retryAfter||3600):undefined}));
+      }
+    }
+    if(req.url==='/binding/status'&&preview?.binding)return send(200,'application/json',JSON.stringify({enabled:true}));
     if(preview?.catalog){
       const match=/^\/catalog\/(page|play)\/([a-f0-9]{32})$/.exec(req.url);
       if(req.url==='/catalog.json'||match){
