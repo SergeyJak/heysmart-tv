@@ -27,5 +27,5 @@ document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if((k===
 var xhr=new XMLHttpRequest();xhr.open('GET','/catalog.json');xhr.timeout=10000;
 function failure(){el('catalog-status').textContent='Каталог недоступен. Перезагрузите страницу.';}
 xhr.onerror=failure;xhr.ontimeout=failure;
-xhr.onload=function(){if(xhr.status!==200)return failure();try{var data=JSON.parse(xhr.responseText);data.items.forEach(function(entry){var b=document.createElement('button');b.textContent=entry.title+' · '+entry.description;b.onclick=function(){open(entry,b);};el('titles').appendChild(b);});el('catalog-status').textContent='Только открытый тестовый материал. Filmix не подключён.';if(el('titles').firstChild)el('titles').firstChild.focus();}catch(e){failure();}};xhr.send();
+xhr.onload=function(){if(xhr.status!==200)return failure();try{var data=JSON.parse(xhr.responseText);data.items.forEach(function(entry){var b=document.createElement('button');b.textContent=entry.title+' · '+entry.description;b.onclick=function(){open(entry,b);};el('titles').appendChild(b);});el('catalog-status').textContent=data.provider==='filmix-preview'?'Приватная проверка воспроизведения · Filmix':'Только открытый тестовый материал. Filmix не подключён.';if(el('titles').firstChild)el('titles').firstChild.focus();}catch(e){failure();}};xhr.send();
 }());
