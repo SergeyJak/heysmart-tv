@@ -51,7 +51,7 @@ export function createCatalogProbe(deviceId,fetcher=fetch){
   return {home,category};
 }
 export function describeCatalog(doc){
-  const fields={};let pages=0,streams=0;
+  const fields=Object.create(null);let pages=0,streams=0;
   for(const item of doc.channels){
     for(const key of Object.keys(item))fields[key]=(fields[key]||0)+1;
     if(item.playlist_url)pages++;
