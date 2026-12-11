@@ -3,7 +3,9 @@ import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 
 const DEMO = Object.freeze({id:'demo-flower',title:'Тестовое видео',description:'MDN CC0 · тест совместимости HTML5',sources:[{label:'MP4',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4'},{label:'WebM',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]});
-export function createPlayerLab() {
+export function createPlayerLab({preview=null}={}) {
+  if(preview&&(!/^[a-f0-9]{64}$/.test(preview.key)||!Array.isArray(preview.items)||!preview.items.length))throw new Error('Invalid private preview');
+  const origins=preview?[...new Set(preview.items.flatMap(item=>item.sources.map(source=>{const url=new URL(source.url);if(url.protocol!=='https:'||url.username||url.password||url.hash)throw new Error('Invalid preview source');return url.origin;})))].join(' '):'https://interactive-examples.mdn.mozilla.net';
   const routes=new Map([
     ['/',['player.html','text/html']],
     ['/player.js',['player.js','text/javascript']],
@@ -11,10 +13,17 @@ export function createPlayerLab() {
   ]);
   return createServer(async (req,res)=>{
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src https://interactive-examples.mdn.mozilla.net; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
+      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
     if(req.method!=='GET')return send(405,'text/plain','Method not allowed');
-    if(req.url==='/catalog.json')return send(200,'application/json',JSON.stringify({provider:'demo',items:[DEMO]}));
+    if(preview){
+      if(req.headers.host!=='127.0.0.1:'+preview.port||req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Private preview');
+      if(req.url==='/open/'+preview.key){
+        res.writeHead(303,{...headers,Location:'/', 'Set-Cookie':'cinema_preview='+preview.key+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200'});res.end();return;
+      }
+      if(!(req.headers.cookie||'').split(';').map(s=>s.trim()).includes('cinema_preview='+preview.key))return send(403,'text/plain','Open the private preview link first');
+    }
+    if(req.url==='/catalog.json')return send(200,'application/json',JSON.stringify(preview?{provider:'filmix-preview',items:preview.items}:{provider:'demo',items:[DEMO]}));
     const route=routes.get(req.url);
     if(!route)return send(404,'text/plain','Not found');
     try{send(200,route[1],await readFile(new URL(route[0],import.meta.url)));}catch{send(500,'text/plain','Lab asset unavailable');}
