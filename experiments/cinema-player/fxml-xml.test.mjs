@@ -15,3 +15,10 @@ test('rejects DTD, external entities, malformed XML and non-flat markup',()=>{
   for(const x of ['<!DOCTYPE channels [<!ENTITY x SYSTEM "file:///etc/passwd">]><channels/>','<channels><channel><title>&x;</title></channel></channels>','<channels><channel><title><b>x</b></title></channel></channels>','<channels><channel><title>x</title><title>y</title></channel></channels>','<channels><channel></channels>','<channels a="1"/>','<channels/><channels/>','<channels><channel><title>&#0;</title></channel></channels>'])assert.throws(()=>parse(x),/Unsupported/);
   assert.throws(()=>parse(' '.repeat(512*1024+1)),/limit/);
 });
+
+test('observed Filmix marker error remains a non-playable item, never an insecure request',()=>{
+  const raw=`<?xml version="1.0" encoding="UTF-8" ?>
+<channels><channel><title>Ошибочный запрос</title><playlist_url><![CDATA[http://fork.filmix.dev/fork/]]></playlist_url><description><![CDATA[<h3>Ошибочный запрос</h3> Ваш запрос не содержит маркер Форк-плеера и не может быть обработан через этот интерфейс.]]></description></channel></channels>`;
+  const result=parseFxmlXml(raw,{baseUrl:'https://fork.filmix.dev/',portalOrigins:['https://fork.filmix.dev']});
+  assert.equal(result.items.length,1);assert.equal(result.items[0].kind,'unsupported');assert.equal(result.items[0].title,'Ошибочный запрос');assert.equal(Object.hasOwn(result.items[0],'url'),false);
+});
