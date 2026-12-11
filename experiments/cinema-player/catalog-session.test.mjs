@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {createFilmCatalogSession,descriptionText} from './catalog-session.mjs';
+import {createFilmCatalogSession,descriptionText,posterUrl} from './catalog-session.mjs';
 import {createPlayerLab} from './lab.mjs';
 
 function fixture(){
@@ -24,7 +24,7 @@ test('catalog navigates opaque pages and checks exactly one chosen quality; neve
   assert.equal(await catalog.navigate(films.items[0].id),voices);
   const options=await catalog.navigate(voices.items[0].id);
   assert.equal(options.items.length,2);
-  assert.doesNotMatch(JSON.stringify([films,voices,options]),/https?:|\/fork\/|private\.mp4/);
+  assert.doesNotMatch(JSON.stringify([films,voices,options]),/\/fork\/|private\.mp4/);
   const play=await catalog.play(options.items[0].id);
   assert.deepEqual(play.sources,[{label:'720p',url:'https://media.example/private.mp4'}]);
   assert.deepEqual(calls,['home','films','details','options','720p']);
@@ -84,4 +84,26 @@ test('session replacement does not reset provider cooldown',async()=>{
   catalog.replaceSession('updated');
   await assert.rejects(catalog.home(),e=>e.status===429);
   t+=30000;assert.equal((await catalog.home()).kind,'films');
+});
+
+test('poster descriptors allow only plain HTTPS image URLs and reject credentials, local names and signed queries',()=>{
+  assert.equal(posterUrl('https://img.example.com/cover.jpg'),'https://img.example.com/cover.jpg');
+  for(const u of ['http://img.example.com/a.jpg','https://img.example.com/a.jpg?token=secret','https://localhost/a.jpg','https://127.0.0.1/a.jpg','https://user:pass@img.example.com/a.jpg','https://img.example.com/a.svg','https://img.example.com/a.jpg#x'])assert.equal(posterUrl(u),'');
+});
+test('categories browse nested provider pages on demand, without triggering media requests',async()=>{
+  const root={channels:[{title:'Сериалы',playlist_url:'/fork/series'},{title:'Мой профиль',playlist_url:'/fork/profile'},{title:'Поиск',playlist_url:'/fork/search',search_on:'1'}]};
+  const docs={
+    'Сериалы':{channels:[{title:'Сериал',logo_30x30:'https://img.example.com/cover.jpg',playlist_url:'/fork/show'}]},
+    'Сериал':{channels:[{title:'Сезон 1',playlist_url:'/fork/season'}]},
+    'Сезон 1':{channels:[{title:'Серия 1',playlist_url:'/fork/episode'}]},
+    'Серия 1':{channels:[{title:'720p',stream_url:'http://media.example/episode.mp4'}]}
+  };
+  const calls=[];
+  const catalog=createFilmCatalogSession({home:async()=>{calls.push('home');return root;},category:async(_doc,title)=>{calls.push(title);return docs[title];}},'session',{checkMedia:async()=>{throw Error('must not fetch media');}});
+  let page=await catalog.categories();assert.equal(page.items.length,1);
+  assert.equal(page.items[0].title,'Сериалы');assert.deepEqual(calls,['home']);
+  page=await catalog.navigate(page.items[0].id);assert.equal(page.items[0].poster,'https://img.example.com/cover.jpg');
+  for(let i=0;i<3;i++)page=await catalog.navigate(page.items[0].id);
+  assert.equal(page.kind,'quality');assert.equal(page.items[0].action,'play');
+  assert.deepEqual(calls,['home','Сериалы','Сериал','Сезон 1','Серия 1']);
 });
