@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createFilmCatalogSession,descriptionText,posterUrl} from './catalog-session.mjs';
 import {createPlayerLab} from './lab.mjs';
+import {prepareMediaUrl} from './media-transport.mjs';
 
 function fixture(){
   const calls=[];
@@ -147,4 +148,25 @@ test('Films cache also works from categories first and is cleared by new session
   catalog.replaceSession('updated');
   await catalog.home();
   assert.equal(reads,2);
+});
+
+test('normal catalog playback prepares exactly one selected source with DNS only and never calls HEAD',async()=>{
+  const {probe}=fixture();const resolutions=[];
+  const catalog=createFilmCatalogSession(probe,'session',{
+    checkMedia:async()=>assert.fail('HEAD must not run'),
+    prepareMedia:(doc,title)=>prepareMediaUrl(doc,title,async(host,opts)=>{
+      resolutions.push([host,opts]);return [{address:'8.8.8.8',family:4}];
+    })
+  });
+  const films=await catalog.home(), voices=await catalog.navigate(films.items[0].id), options=await catalog.navigate(voices.items[0].id);
+  assert.deepEqual(resolutions,[]);
+  assert.deepEqual((await catalog.play(options.items[0].id)).sources,[{label:'720p',url:'https://media.example/private.mp4'}]);
+  assert.deepEqual(resolutions,[['media.example',{all:true,family:4}]]);
+});
+test('DNS-only preparation rejects nonpublic and unresolved hosts',async()=>{
+  const doc={channels:[{title:'720p',stream_url:'https://media.example/test.mp4'}]};
+  for(const addresses of [[],[{address:'127.0.0.1'}],[{address:'8.8.8.8'},{address:'10.0.0.1'}]]){
+    await assert.rejects(prepareMediaUrl(doc,'720p',async()=>addresses),/Public IPv4 required/);
+  }
+  await assert.rejects(prepareMediaUrl({channels:[{title:'720p',stream_url:'https://127.0.0.1/test.mp4'}]},'720p',async()=>assert.fail('must not resolve unsafe descriptor')),/Unsupported media descriptor/);
 });
