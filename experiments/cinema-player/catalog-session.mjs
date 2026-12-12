@@ -1,6 +1,6 @@
 // Private, single-user, on-demand film browser. Never accepts raw provider URLs from HTTP clients.
 import {randomBytes} from 'node:crypto';
-import {mediaHttpsUrl,probeMediaHttps} from './media-transport.mjs';
+
 
 const clean=(value,max=200)=>String(value||'').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').slice(0,max);
 // Provider descriptions contain HTML/CSS. Extract text only, never render provider markup.
@@ -32,7 +32,7 @@ export function posterUrl(value){
     return u.href;
   }catch{return '';}
 }
-export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMediaHttps,now=Date.now,initialBlockedUntil=0,persistCooldown=async()=>{}}={}){
+export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=>{throw Error('Missing media preparation');},now=Date.now,initialBlockedUntil=0,persistCooldown=async()=>{}}={}){
   const entries=new Map(),pages=new Map();
   let first=null,rootPage=null,rootDoc=null,filmsDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
   function blocked(){
@@ -119,10 +119,7 @@ export function createFilmCatalogSession(probe,sessionXml,{checkMedia=probeMedia
     const entry=entries.get(id);
     if(!entry||!entry.playable)throw Object.assign(new Error('Видео не найдено.'),{status:404});
     return operation(async()=>{
-      const result=await checkMedia(entry.doc,entry.title);
-      if(result.status===429)throw Object.assign(new Error('Видеосервер ограничил запросы.'),{status:429,retryAfter:result.retryAfter||3600});
-      if(result.status!==200||result.contentType!=='video/mp4')throw Object.assign(new Error('HTTPS-видео недоступно.'),{status:502});
-      const url=mediaHttpsUrl(entry.doc,entry.title);
+      const url=await prepareMedia(entry.doc,entry.title);
       return {id,title:clean(entry.filmTitle),description:clean(entry.title),sources:[{label:clean(entry.title),url:url.href}]};
     });
   }

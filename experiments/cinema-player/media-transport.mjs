@@ -33,6 +33,14 @@ export function mediaHttpsUrl(doc,title){
   u.protocol='https:';
   return u;
 }
+// Normal playback only validates the descriptor and DNS. It does not contact the CDN.
+// An optional HEAD remains available for explicit transport diagnostics.
+export async function prepareMediaUrl(doc,title,resolve=lookup){
+  const u=mediaHttpsUrl(doc,title);
+  const addresses=await resolve(u.hostname,{all:true,family:4});
+  if(!Array.isArray(addresses)||!addresses.length||addresses.some(a=>!isPublicIPv4(a.address)))throw new Error('Public IPv4 required');
+  return u;
+}
 export async function probeMediaHttps(doc,title,head=publicHead){
   const u=mediaHttpsUrl(doc,title);
   try{

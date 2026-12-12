@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createFilmCatalogSession,descriptionText,posterUrl} from './catalog-session.mjs';
 import {createPlayerLab} from './lab.mjs';
+import {mediaHttpsUrl,prepareMediaUrl} from './media-transport.mjs';
 
 function fixture(){
   const calls=[];
@@ -15,7 +16,7 @@ function fixture(){
 }
 test('catalog navigates opaque pages and checks exactly one chosen quality; never exposes portal links',async()=>{
   const {probe,calls}=fixture();
-  const catalog=createFilmCatalogSession(probe,'session',{checkMedia:async(_doc,title)=>{calls.push(title);return {status:200,contentType:'video/mp4'};}});
+  const catalog=createFilmCatalogSession(probe,'session',{prepareMedia:async(doc,title)=>{calls.push(title);return mediaHttpsUrl(doc,title);}});
   const films=await catalog.home();
   assert.equal(films.items.length,1);assert.equal(films.items[0].title,'Film');assert.equal(films.items[0].description,'A film & story');
   assert.deepEqual(calls,['home','films']);
@@ -33,7 +34,7 @@ test('catalog navigates opaque pages and checks exactly one chosen quality; neve
 });
 test('rate limit blocks further provider requests until Retry-After expires',async()=>{
   const {probe}=fixture();let t=1000,checks=0;
-  const catalog=createFilmCatalogSession(probe,'session',{now:()=>t,checkMedia:async()=>{checks++;return checks===1?{status:429,retryAfter:30}:{status:200,contentType:'video/mp4'};}});
+  const catalog=createFilmCatalogSession(probe,'session',{now:()=>t,prepareMedia:async(doc,title)=>{checks++;if(checks===1)throw Object.assign(Error('limited'),{status:429,retryAfter:30});return mediaHttpsUrl(doc,title);}});
   const films=await catalog.home(), voices=await catalog.navigate(films.items[0].id), options=await catalog.navigate(voices.items[0].id);
   await assert.rejects(catalog.play(options.items[0].id),e=>e.status===429&&e.retryAfter===30);
   await assert.rejects(catalog.play(options.items[1].id),e=>e.status===429);
@@ -99,7 +100,7 @@ test('categories browse nested provider pages on demand, without triggering medi
     'Серия 1':{channels:[{title:'720p',stream_url:'http://media.example/episode.mp4'}]}
   };
   const calls=[];
-  const catalog=createFilmCatalogSession({home:async()=>{calls.push('home');return root;},category:async(_doc,title)=>{calls.push(title);return docs[title];}},'session',{checkMedia:async()=>{throw Error('must not fetch media');}});
+  const catalog=createFilmCatalogSession({home:async()=>{calls.push('home');return root;},category:async(_doc,title)=>{calls.push(title);return docs[title];}},'session',{prepareMedia:async()=>{throw Error('must not fetch media');}});
   let page=await catalog.categories();assert.equal(page.items.length,1);
   assert.equal(page.items[0].title,'Сериалы');assert.deepEqual(calls,['home']);
   page=await catalog.navigate(page.items[0].id);assert.equal(page.items[0].poster,'https://img.example.com/cover.jpg');
@@ -147,4 +148,24 @@ test('Films cache also works from categories first and is cleared by new session
   catalog.replaceSession('updated');
   await catalog.home();
   assert.equal(reads,2);
+});
+
+test('normal catalog playback prepares exactly one selected source with DNS only and never calls HEAD',async()=>{
+  const {probe}=fixture();const resolutions=[];
+  const catalog=createFilmCatalogSession(probe,'session',{
+    prepareMedia:(doc,title)=>prepareMediaUrl(doc,title,async(host,opts)=>{
+      resolutions.push([host,opts]);return [{address:'8.8.8.8',family:4}];
+    })
+  });
+  const films=await catalog.home(), voices=await catalog.navigate(films.items[0].id), options=await catalog.navigate(voices.items[0].id);
+  assert.deepEqual(resolutions,[]);
+  assert.deepEqual((await catalog.play(options.items[0].id)).sources,[{label:'720p',url:'https://media.example/private.mp4'}]);
+  assert.deepEqual(resolutions,[['media.example',{all:true,family:4}]]);
+});
+test('DNS-only preparation rejects nonpublic and unresolved hosts',async()=>{
+  const doc={channels:[{title:'720p',stream_url:'https://media.example/test.mp4'}]};
+  for(const addresses of [[],[{address:'127.0.0.1'}],[{address:'8.8.8.8'},{address:'10.0.0.1'}]]){
+    await assert.rejects(prepareMediaUrl(doc,'720p',async()=>addresses),/Public IPv4 required/);
+  }
+  await assert.rejects(prepareMediaUrl({channels:[{title:'720p',stream_url:'https://127.0.0.1/test.mp4'}]},'720p',async()=>assert.fail('must not resolve unsafe descriptor')),/Unsupported media descriptor/);
 });

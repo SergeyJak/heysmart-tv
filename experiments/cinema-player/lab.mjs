@@ -14,6 +14,8 @@ export function createPlayerLab({preview=null}={}) {
   return createServer(async (req,res)=>{
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https:; media-src "+origins+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
+    const mediaReviewMessage='Повтор заблокирован. Проверьте ответ видео в Network; точный срок ожидания неизвестен.';
+    function sendMediaReview(){return send(503,'application/json',JSON.stringify({error:mediaReviewMessage,reviewRequired:true}));}
     function send(code,type,body){res.writeHead(code,{...headers,'Content-Type':type+'; charset=utf-8'});res.end(body);}
     const bindRoute=preview?.binding&&/^\/binding\/(begin|confirm|cancel)$/.exec(req.url);
     const mediaFailureRoute=preview?.provider&&req.url==='/media-failure';
@@ -28,12 +30,13 @@ export function createPlayerLab({preview=null}={}) {
     if(mediaFailureRoute){
       if(req.method!=='POST')return send(405,'text/plain','Method not allowed');
       if(req.headers.origin!=='http://127.0.0.1:'+req.socket.localPort||req.headers['x-cinema-action']!=='media-failure')return send(403,'text/plain','Private media safety');
-      try{return send(200,'application/json',JSON.stringify({pauseSeconds:await preview.provider.recordMediaFailure()}));}
+      try{return send(200,'application/json',JSON.stringify(await preview.provider.recordMediaFailure()));}
       catch(error){return send(error.status===409?409:503,'application/json',JSON.stringify({error:'Не удалось записать паузу на сервере.'}));}
     }
     if(req.method==='GET'&&preview&&['/media-ready','/catalog.json'].includes(req.url)){
       try{if(preview.provider)await preview.provider.assertReady();}
       catch(error){
+        if(error.reviewRequired)return sendMediaReview();
         const code=error.status===429?429:error.status===409?409:503;
         if((code===429||code===503)&&error.retryAfter)headers['Retry-After']=String(error.retryAfter);
         return send(code,'application/json',JSON.stringify({error:code===503&&error.retryAfter?'Короткая пауза после ошибки воспроизведения.':'Запросы к провайдеру приостановлены.',retryAfter:code===429||code===503?error.retryAfter:undefined}));
@@ -45,6 +48,7 @@ export function createPlayerLab({preview=null}={}) {
       if(req.headers.origin!=='http://127.0.0.1:'+req.socket.localPort||req.headers['x-cinema-action']!=='bind')return send(403,'text/plain','Private binding');
       try{return send(200,'application/json',JSON.stringify(await preview.binding[bindRoute[1]]()));}
       catch(error){
+        if(error.reviewRequired)return sendMediaReview();
         const code=error.status===429?429:error.status===409?409:error.status===503?503:502;
         if(code===429||code===503&&error.retryAfter)headers['Retry-After']=String(error.retryAfter||3600);
         return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите после Retry-After.':code===409?'Подтверждение не получено или код истёк.':code===503?'Короткая пауза после ошибки воспроизведения.':'Привязка недоступна.',retryAfter:code===429?(error.retryAfter||3600):code===503?error.retryAfter:undefined}));
@@ -58,6 +62,7 @@ export function createPlayerLab({preview=null}={}) {
           const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):req.url==='/catalog/categories'?await preview.catalog.categories():{provider:'filmix-catalog',page:await preview.catalog.home()};
           return send(200,'application/json',JSON.stringify(body));
         }catch(error){
+          if(error.reviewRequired)return sendMediaReview();
           const code=[404,409,429,502,503].includes(error.status)?error.status:502;
           if(code===429)headers['Retry-After']=String(error.retryAfter||3600);
           return send(code,'application/json',JSON.stringify({error:code===429?'Сервер ограничил запросы. Повторите позже.':code===409?'Запрос уже выполняется.':code===404?'Раздел не найден.':code===503?'Короткая пауза после ошибки воспроизведения.':'Каталог или видео недоступны.',retryAfter:code===429?(error.retryAfter||3600):code===503?error.retryAfter:undefined}));
