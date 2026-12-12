@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createPlayerLab} from './lab.mjs';
 import {createCatalogProbe,requestPortalXml} from './catalog-probe.mjs';
-import {checkSelectedMedia} from './media-transport.mjs';
+import {prepareMediaUrl} from './media-transport.mjs';
 import {createProviderCooldown} from './provider-cooldown.mjs';
 import {createFilmCatalogSession} from './catalog-session.mjs';
 import {createBindingFlow,saveSession} from './filmix-bind.mjs';
@@ -15,7 +15,7 @@ async function main(){
   const session=await readFile(join(dir,'session.xml'),'utf8').catch(error=>{if(error.code==='ENOENT')return '<channels/>';throw error;});
   const provider=createProviderCooldown(dir);
   const catalog=createFilmCatalogSession(createCatalogProbe(device,fetch,provider.run),session,{
-    checkMedia:(doc,title)=>provider.run(()=>checkSelectedMedia(doc,title))
+    prepareMedia:(doc,title)=>provider.run(()=>prepareMediaUrl(doc,title))
   });
   const binding=createBindingFlow({device,exclusive:catalog.runExclusive,
     request:(...args)=>provider.run(()=>requestPortalXml(...args)),
