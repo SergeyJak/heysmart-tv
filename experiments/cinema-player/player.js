@@ -199,6 +199,10 @@ function bindingAction(action){
       showBinding('Введите этот код в своём аккаунте Filmix, затем подтвердите здесь.');
       bindCode.textContent=data.code;bindCode.hidden=false;
       bindLink.href=data.activationPage;bindLink.hidden=false;bindConfirm.hidden=false;bindConfirm.focus();
+    }else if(data.state==='catalog-available'){
+      bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;
+      showBinding('Каталог доступен. Текущая авторизация не изменена.');
+      bindCancel.focus();
     }else if(data.state==='active'){
       bindCode.hidden=bindLink.hidden=bindConfirm.hidden=true;
       showBinding('Устройство привязано. Загружаем каталог…');

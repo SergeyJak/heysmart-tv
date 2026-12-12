@@ -18,6 +18,17 @@ export function activatedSession(xml,device){
   return true;
 }
 
+// An existing device may receive the actual root catalog, not an activation wrapper.
+// This indicates catalog access, not proof of subscription or playback entitlement.
+export function isAvailableCatalog(doc,device){
+  if(!Array.isArray(doc?.channels)||doc.channels.length<4)return false;
+  for(const title of ['Фильмы','Сериалы','Мой профиль']){
+    const matches=doc.channels.filter(c=>c.title===title&&c.playlist_url&&!c.stream_url&&!c.search_on);
+    if(matches.length!==1)return false;
+    try{if(new URL(portalPageUrl(matches[0].playlist_url,device)).pathname.includes('/token-refresh/'))return false;}catch{return false;}
+  }
+  return !doc.channels.some(c=>c.title==='Добавьте устройство');
+}
 export function bindingChallenge(doc,device){
   const c=doc.channels[0];
   if(doc.channels.length!==1||c?.title!=='Добавьте устройство'||!c.playlist_url)throw new Error('Unexpected activation response');
@@ -33,6 +44,7 @@ export async function bindExistingDevice({device,request=requestPortalXml,confir
   // Never create a new device identity, rotate it, or use binding to retry media.
   const initial=await request('/fork/',device);
   if(activatedSession(initial.xml,device)){await save(initial.xml);return 'already-active';}
+  if(isAvailableCatalog(initial.doc,device))return 'catalog-available';
   const challenge=bindingChallenge(initial.doc,device);
   if(!await confirm(challenge.code))return 'cancelled';
   const refreshed=await request(challenge.refresh,device);
@@ -50,6 +62,7 @@ export function createBindingFlow({device,request=requestPortalXml,save,exclusiv
       pending=null;
       const result=await request('/fork/',device);
       if(activatedSession(result.xml,device)){await save(result.xml);complete=true;return {state:'active'};}
+      if(isAvailableCatalog(result.doc,device))return {state:'catalog-available'};
       const challenge=bindingChallenge(result.doc,device);
       pending={...challenge,expires:now()+10*60*1000};
       complete=false;
@@ -92,7 +105,7 @@ async function main(){
       const reply=await rl.question('После подтверждения нажми Enter (q — отмена): ');
       return reply.trim()==='';
     }});
-    console.log(result==='cancelled'?'Отменено. Сессия не изменена.':result==='already-active'?'Устройство уже привязано. Сессия обновлена.':'Устройство привязано. Сессия сохранена.');
+    console.log(result==='cancelled'?'Отменено. Сессия не изменена.':result==='already-active'?'Устройство уже привязано. Сессия обновлена.':result==='catalog-available'?'Каталог доступен. Текущая сессия не изменена.':'Устройство привязано. Сессия сохранена.');
   }finally{rl.close();}
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {bindExistingDevice,bindingChallenge,saveSession,createBindingFlow} from './filmix-bind.mjs';
+import {bindExistingDevice,bindingChallenge,saveSession,createBindingFlow,isAvailableCatalog} from './filmix-bind.mjs';
 import {readFxmlXml} from './fxml-xml.mjs';
 
 const device='02:00:00:00:00:01';
@@ -60,4 +60,18 @@ test('expired or cancelled browser challenge cannot refresh device session',asyn
   const flow=createBindingFlow({device,now:()=>t,request:async()=>{calls++;return challenge;},save:async()=>{throw Error('must not save');}});
   await flow.begin();t+=600001;await assert.rejects(flow.confirm(),e=>e.status===409);assert.equal(calls,1);
   await flow.begin();await flow.cancel();await assert.rejects(flow.confirm(),e=>e.status===409);assert.equal(calls,2);
+});
+
+test('direct root catalog from a previously bound device leaves the saved session unchanged',async()=>{
+  const root=response('<channels>'+['Поиск','Фильмы','Сериалы','Мой профиль'].map((title,i)=>'<channel><title>'+title+'</title><playlist_url>https://fork.filmix.dev/fork/section/'+i+'</playlist_url></channel>').join('')+'</channels>');
+  let calls=0;
+  const args={device,request:async()=>{calls++;return root;},save:async()=>assert.fail('must preserve current session'),confirm:async()=>assert.fail('must not request a new code')};
+  assert.equal(await bindExistingDevice(args),'catalog-available');
+  const flow=createBindingFlow(args);
+  assert.deepEqual(await flow.begin(),{state:'catalog-available'});
+  await assert.rejects(flow.confirm(),e=>e.status===409);
+  assert.equal(calls,2);
+  assert.equal(isAvailableCatalog(root.doc,device),true);
+  assert.equal(isAvailableCatalog(challenge.doc,device),false);
+  assert.equal(isAvailableCatalog({...root.doc,channels:root.doc.channels.map(c=>c.title==='Мой профиль'?{...c,playlist_url:'https://other.example/fork/profile'}:c)},device),false);
 });
