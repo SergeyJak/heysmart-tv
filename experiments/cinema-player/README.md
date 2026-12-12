@@ -34,7 +34,15 @@ The UI provides a film grid, readable descriptions, safe plain HTTPS poster desc
 
 Catalog pages load on demand and reuse the same Films section when opened via home or Categories. All live catalog, media HEAD, diagnostic and binding entry points share a per-directory request lock and cooldown. An observed HTTP 429 stops the active operation immediately, including multi-quality diagnostics; Retry-After is saved across processes and restarts. These tools do not retry or rotate devices.
 
-Native HTML5 video errors do not expose HTTP status or Retry-After. Both private players stop the media load on failure. A native decode error offers manual quality change without a global pause. Network errors allow a manual retry after a short 30-second anti-burst pause; ambiguous failures and startup timeouts stop the attempt and require diagnosis, without automatic retries. The short local pause is recorded separately from an actual provider 429 and returned by the lab as HTTP 503 with Retry-After, not a provider rate-limit claim. Manual playback controls recheck the lab pause before loading or seeking. A browser autoplay denial only prompts for a Play press and does not record a pause. If the browser network panel shows a provider 429, observe its full Retry-After before further requests; the short local guard is not a substitute for that deadline. Existing stored deadlines are not shortened by the update. Do not clear the pause or rebind to continue testing during a provider limit.
+Native HTML5 video errors do not expose HTTP status or Retry-After. A known decode error permits manual quality change, and an autoplay denial only prompts for Play. All other native errors and startup timeouts stop media without retry and persist a shared, open-ended hold (local HTTP 503 with no Retry-After). Closing the player or restarting the lab does not clear it. A known provider deadline stays in effect.
+
+To classify an existing failure, inspect the **already recorded** video response in DevTools Network. Do not send a new request to discover the status. If it is 429, calculate the UTC deadline from the response time and its Retry-After, then record it locally:
+
+```sh
+node experiments/cinema-player/resolve-media-failure.mjs --until YYYY-MM-DDTHH:MM:SSZ
+```
+
+Only for a response independently confirmed **not** to be rate-limited, use `--confirmed-non-429` instead. Neither form sends a provider request or shortens an existing deadline. Reload the local lab after recording; never clear an unknown hold without evidence. If the browser says that storage was not confirmed, reload to submit the local report before classifying it. Do not rebind or change networks to resume during a provider limit.
 
 The request lock deliberately fails closed if a process crashes mid-request or the cooldown cannot be saved. Stop all lab and diagnostic processes and verify any provider deadline before recovering a stale lock; do not delete either cooldown file to resume traffic.
 

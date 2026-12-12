@@ -91,8 +91,8 @@ try{
     const item={id:qualityId,title:'Тест 429',description:'Видео',sources:[{label:'720p',url}]};
     let nativeRequests=0,reported=0,playRequests=0;
     const provider={
-      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:503,retryAfter:30});},
-      recordMediaFailure:async()=>{reported++;return 30;}
+      assertReady:async()=>{if(reported)throw Object.assign(Error('hold'),{status:503,reviewRequired:true});},
+      recordMediaFailure:async()=>{reported++;return {reviewRequired:true};}
     };
     const failureCatalog={
       home:async()=>({kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'}]}),
@@ -107,7 +107,7 @@ try{
       await tab.goto('http://127.0.0.1:'+failureServer.address().port+'/open/'+key);
       const note=tab.waitForResponse(r=>r.url().endsWith('/media-failure')&&r.request().method()==='POST');
       await tab.locator('#titles button').first().click();
-      await until(tab,()=>document.querySelector('#status').textContent.includes('защитная пауза'));
+      await until(tab,()=>document.querySelector('#status').textContent.includes('Повтор заблокирован'));
       assert.equal((await note).status(),200);
       assert.equal(await tab.locator('video').getAttribute('src'),null);
       assert.equal(await tab.locator('#retry').isDisabled(),true);
@@ -116,7 +116,7 @@ try{
       await tab.locator('#titles button').first().click();
       assert.equal(await tab.locator('#playback').isVisible(),false);
       await tab.reload();
-      assert.match(await tab.locator('#catalog-status').textContent(),/приостановлены/);
+      assert.match(await tab.locator('#catalog-status').textContent(),/Повтор заблокирован/);
       assert.equal(await tab.locator('#titles button').count(),0);
       assert.equal(nativeRequests,1);
       assert.equal(playRequests,mode==='catalog'?1:0);
@@ -126,7 +126,7 @@ try{
       await new Promise(resolve=>failureServer.close(resolve));
     }
   }
-  console.log('Cinema player: ambiguous native failure stops playback and applies short anti-burst pause in both private modes');
+  console.log('Cinema player: ambiguous native failure stops playback until reviewed in both private modes');
   // Decode failures are not rate limits. Simulate a native code 3 and recover only on explicit quality change.
   const decodeMovie='https://media.example.test/decode.webm',decodeAlternative='https://media.example.test/other.webm';
   let decodeNotes=0,decodeLoads=0;
