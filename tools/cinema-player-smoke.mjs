@@ -109,6 +109,7 @@ try{
       await tab.locator('#titles button').first().click();
       await until(tab,()=>document.querySelector('#status').textContent.includes('Повтор заблокирован'));
       assert.equal((await note).status(),200);
+      await until(tab,()=>localStorage.getItem('cinema-unrecorded-media-review')===null);
       assert.equal(await tab.locator('video').getAttribute('src'),null);
       assert.equal(await tab.locator('#retry').isDisabled(),true);
       assert.equal(await tab.locator('#source').isDisabled(),true);
@@ -116,7 +117,7 @@ try{
       await tab.locator('#titles button').first().click();
       assert.equal(await tab.locator('#playback').isVisible(),false);
       await tab.reload();
-      assert.match(await tab.locator('#catalog-status').textContent(),/Повтор заблокирован/);
+      await until(tab,()=>document.querySelector('#catalog-status').textContent.includes('Повтор заблокирован'));
       assert.equal(await tab.locator('#titles button').count(),0);
       assert.equal(nativeRequests,1);
       assert.equal(playRequests,mode==='catalog'?1:0);
