@@ -11,3 +11,8 @@
 .cinema-catalog #titles.film-grid button.low-res-poster{align-self:start;min-height:180px;padding-top:16px;justify-content:center;align-items:center;background:linear-gradient(145deg,#283750,#151e30)}
 .low-res-poster .film-poster{max-width:100%;max-height:180px;aspect-ratio:auto;object-fit:contain;flex:none;border-radius:4px}
 .cinema-catalog #titles.film-grid button.low-res-poster .film-info{padding:16px}
+
+/* Explicit quality choices for remote control and pointer input. */
+#quality-menu{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;padding:12px;border:1px solid #53617b;border-radius:12px;background:#1a2539}
+#quality-menu button{font-size:20px;margin:0;padding:10px 18px}
+#quality-menu button[aria-pressed=true]{background:#405c86;box-shadow:inset 0 0 0 1px #a5ceff}
