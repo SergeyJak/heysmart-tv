@@ -7,7 +7,7 @@ var catalogMode=false, privateMode=document.body.getAttribute('data-private')===
 var overlay=el('overlay'), qualityMenu=document.createElement('div');
 qualityMenu.id='quality-menu';qualityMenu.hidden=true;qualityMenu.setAttribute('role','group');qualityMenu.setAttribute('aria-label','Выбор качества');
 overlay.insertBefore(qualityMenu,el('buttons').nextSibling);
-var autoQualityPage=null;
+var autoQualityPage=null, catalogSelection=null;
 function qualityRank(label){
   var key=String(label||'').trim().toLowerCase();
   if(key==='4k'||key==='4k uhd'||key==='2160p')return 2160;
@@ -141,7 +141,8 @@ el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('fo
     qualityBusy=false;
     if(generation!==requestGeneration){el('source').disabled=mediaFailed&&failureKind!=='decode';return;}
     el('source').disabled=false;
-    position=returnTime||video.currentTime||position;activeQualityId=next.id;item=newItem;start(0,position);
+    if(!mediaFailed)position=returnTime>0?returnTime:(isFinite(video.currentTime)?video.currentTime:position);
+    activeQualityId=next.id;item=newItem;start(0,position);
   },function(message){
     if(item!==previousItem)return;
     qualityBusy=false;el('source').disabled=mediaFailed&&failureKind!=='decode';
@@ -259,26 +260,7 @@ function renderPage(page,focusId,query){
       var info=document.createElement('div');info.className='film-info';b.appendChild(info);
       var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
       if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;info.appendChild(desc);}
-      b.onclick=function(){
-        afterActiveSearch(function(){
-          if(currentPage!==page)return;
-          if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Воспроизведение');open(videoItem,b);});
-          else requestPage('/catalog/page/'+entry.id,function(next){
-            rememberPage(page,entry.id,search.value);renderPage(next);
-            // Only a pure quality list reached by a deliberate selection may autoplay.
-            // Mixed pages may contain distinct episodes or audio choices, so keep them visible.
-            if(next.kind!=='quality'||!next.items.length||!next.items.every(function(c){return c.action==='play';}))return;
-            var best=rankedQualities(next)[0];
-            if(!best||!qualityRank(best.title))return;
-            var bestButton=renderedCards.filter(function(c){return c.id===best.id;})[0];
-            requestPage('/catalog/play/'+best.id,function(videoItem){
-              if(currentPage!==next)return;
-              autoQualityPage=next;
-              catalogSay('Воспроизведение');open(videoItem,bestButton?bestButton.button:b);
-            });
-          });
-        });
-      };
+      b.onclick=function(){afterActiveSearch(function(){selectCatalogEntry(page,entry,b);});};
       renderedCards.push({button:b,key:key,id:entry.id});titles.appendChild(b);
     });
   }
@@ -290,8 +272,40 @@ function renderPage(page,focusId,query){
   catalogSay(page.kind==='films'||page.kind==='browse'?(shown?'Найдено: '+shown+' / '+page.items.length:'Ничего не найдено. Измените запрос.'):page.kind==='voices'?'Выберите озвучку':page.kind==='sections'?'Выберите категорию':'Выберите качество');
   if(focus)focus.focus();else if(document.activeElement!==search){if(firstVisible)firstVisible.focus();else if(!backPage.hidden)backPage.focus();}
 }
+function selectCatalogEntry(page,entry,button){
+  if(currentPage!==page||busy)return;
+  var selection={};
+  catalogSelection=selection;
+  function active(){return catalogSelection===selection&&currentPage===page;}
+  function finish(){if(catalogSelection===selection)catalogSelection=null;}
+  function show(next){rememberPage(page,entry.id,search.value);renderPage(next);}
+  if(entry.action==='play'){
+    requestPage('/catalog/play/'+entry.id,function(videoItem){
+      if(!active()){finish();return;}
+      finish();catalogSay('Воспроизведение');open(videoItem,button);
+    },finish);
+    return;
+  }
+  requestPage('/catalog/page/'+entry.id,function(next){
+    if(!active()){finish();return;}
+    // Mixed pages may contain a different episode or audio choice; never autoplay those.
+    var best=next.kind==='quality'&&next.items.every(function(c){return c.action==='play';})&&rankedQualities(next)[0];
+    if(!best||!qualityRank(best.title)){finish();show(next);return;}
+    // Keep the originating page and focus until playback is ready. Back can cancel either stage.
+    requestPage('/catalog/play/'+best.id,function(videoItem){
+      if(!active()){finish();return;}
+      finish();show(next);autoQualityPage=next;
+      var bestButton=renderedCards.filter(function(c){return c.id===best.id;})[0];
+      catalogSay('Воспроизведение');open(videoItem,bestButton?bestButton.button:button);
+    },function(message){
+      if(!active()){finish();return;}
+      finish();show(next);catalogSay(message);
+    },true);
+  },finish);
+}
 function goBack(){
   cancelSearch();
+  if(catalogSelection){catalogSelection=null;catalogSay('Запуск отменён.');return;}
   if(busy&&!searchInFlight)return;
   if(!currentPage){requestPage('/catalog.json',function(data){homePage=data.page;renderPage(homePage);});return;}
   if(history.length||(currentPage!==homePage&&retained(homePage)))restoreLocalPage();

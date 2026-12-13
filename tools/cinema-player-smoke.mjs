@@ -75,7 +75,43 @@ try{
     assert.equal(await page.locator('#titles button:visible').count(),1);
     assert.equal(await originalCard.evaluate(card=>card===document.querySelector('#titles button')),true);
     await page.locator('#titles button').first().focus();await page.keyboard.press('Enter');
-    await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();await page.keyboard.press('Enter');
+    const voice=page.getByRole('button',{name:'Озвучка',exact:true});
+    await voice.waitFor();
+    await page.evaluate(()=>{
+      const previousOpen=XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open=function(method,url){
+        if(url===window.testCatalogPath)
+          this.addEventListener('loadend',()=>{window.testCatalogComplete=true;},{once:true});
+        return previousOpen.apply(this,arguments);
+      };
+    });
+    async function holdCatalog(path){
+      await page.evaluate(path=>{window.testCatalogPath=path;window.testCatalogComplete=false;},path);
+      let release,notify;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const started=new Promise(resolve=>{notify=resolve;});
+      await page.route(url=>url.pathname===path,async route=>{notify();await gate;return route.continue();},{times:1});
+      return {started,finish:async()=>{release();await until(page,()=>window.testCatalogComplete);}};
+    }
+    const waitingForList=await holdCatalog('/catalog/page/'+voiceId);
+    await page.keyboard.press('Enter');
+    await waitingForList.started;
+    await page.keyboard.press('Escape');
+    await waitingForList.finish();
+    assert.deepEqual(calls,[filmId,voiceId],'Back during the list must prevent the play lookup');
+    assert.equal(await page.locator('#playback').isVisible(),false);
+    assert.equal(await voice.isVisible(),true);
+    const waitingForVideo=await holdCatalog('/catalog/play/'+bestQualityId);
+    await page.keyboard.press('Enter');
+    await waitingForVideo.started;
+    await page.keyboard.press('Escape');
+    await waitingForVideo.finish();
+    assert.deepEqual(calls,[filmId,voiceId,voiceId,bestQualityId]);
+    assert.equal(await page.locator('#playback').isVisible(),false,'Back during the play lookup must prevent video loading');
+    assert.equal(await page.locator('video').getAttribute('src'),null);
+    assert.equal(await voice.isVisible(),true);
+    calls.splice(1);
+    await page.keyboard.press('Enter');
     await until(page,()=>document.querySelector('video').currentTime>.25);
     assert.equal(await page.locator('#source').textContent(),'4K UHD');
     assert.deepEqual(calls,[filmId,voiceId,bestQualityId]);
@@ -93,6 +129,17 @@ try{
     assert.equal(await page.locator('#quality-menu').isVisible(),false);
     assert.equal(await page.locator('#playback').isVisible(),true);
     assert.deepEqual(calls,[filmId,voiceId,bestQualityId,secondQualityId]);
+    const waitingForSwitch=await holdCatalog('/catalog/play/'+qualityId);
+    await page.locator('#source').click();
+    await page.getByRole('button',{name:'720p',exact:true}).click();
+    await waitingForSwitch.started;
+    await page.evaluate(()=>{const video=document.querySelector('video');video.pause();video.currentTime=0;});
+    await until(page,()=>{const v=document.querySelector('video');return !v.seeking&&v.currentTime===0;});
+    await waitingForSwitch.finish();
+    await until(page,()=>{const v=document.querySelector('video');return v.currentTime>.25&&!v.seeking;});
+    assert.equal(await page.locator('#source').textContent(),'720p');
+    assert.ok(await page.locator('video').evaluate(v=>v.currentTime<5),'quality switch must retain a fresh seek to 0:00');
+    assert.deepEqual(calls,[filmId,voiceId,bestQualityId,secondQualityId,qualityId]);
     await until(page,()=>document.querySelector('#overlay').classList.contains('controls-hidden'),8000);
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.locator('#overlay').evaluate(e=>e.classList.contains('controls-hidden')),false);
