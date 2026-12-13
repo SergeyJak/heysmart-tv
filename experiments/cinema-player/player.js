@@ -112,14 +112,19 @@ el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('fo
 playback.addEventListener('mousemove',revealControls);video.addEventListener('click',revealControls);overlay.addEventListener('focusin',revealControls);
 document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if(item&&overlay.classList.contains('controls-hidden')&&(k==='Enter'||k==='ArrowDown'||k==='ArrowUp'||k==='ArrowLeft'||k==='ArrowRight'||[13,37,38,39,40].indexOf(c)>=0)){e.preventDefault();revealControls();el('toggle').focus();return;}if(item)revealControls();if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
 var currentPage=null,history=[],busy=false,blockedUntil=0, renderedPage=null, renderedCards=[];
-var search=document.createElement('input'), backPage=document.createElement('button'), categoriesButton=document.createElement('button'), globalSearch=document.createElement('button'), heading=catalog.querySelector('section h2');
+var search=document.createElement('input'), backPage=document.createElement('button'), categoriesButton=document.createElement('button'), heading=catalog.querySelector('section h2');
 categoriesButton.textContent='Категории';categoriesButton.hidden=true;categoriesButton.className='category-launch';
-globalSearch.textContent='Искать в Filmix';globalSearch.hidden=true;globalSearch.className='category-launch';
-search.maxLength=100;search.type='search';search.placeholder='Найти фильм в списке';search.setAttribute('aria-label','Поиск в текущем списке');search.hidden=true;
+search.maxLength=100;search.type='search';search.placeholder='Найти фильм или сериал';search.setAttribute('aria-label','Поиск по Filmix');search.hidden=true;
 backPage.textContent='Назад';backPage.hidden=true;
-heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));heading.parentNode.insertBefore(globalSearch,el('titles'));
+heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
 var retainedPages=null, homePage=null, searchRevision=0, failedPosters=new Set();
+var searchTimer=null, queuedSearch=null, searchInFlight=false, composingSearch=false;
+var SEARCH_DELAY=800, SEARCH_MIN=3;
+function cancelSearch(){
+  searchRevision++;queuedSearch=null;
+  if(searchTimer!==null){clearTimeout(searchTimer);searchTimer=null;}
+}
 function retained(page){return page&&(!retainedPages||retainedPages.indexOf(page.pageId)>=0);}
 function rememberPage(page,id,query){
   if(!retained(page))return;
@@ -132,7 +137,7 @@ function restoreLocalPage(){
   if(retained(homePage)){renderPage(homePage);return;}
   // A replacement session can invalidate even Home. Fetch it only on an explicit Back.
   currentPage=null;renderedPage=null;renderedCards=[];el('titles').textContent='';
-  search.hidden=globalSearch.hidden=categoriesButton.hidden=true;
+  cancelSearch();search.hidden=categoriesButton.hidden=true;
   backPage.textContent='К списку фильмов';backPage.hidden=false;backPage.focus();
 }
 function requestPage(path,done,onFail,quiet){
@@ -162,7 +167,7 @@ function requestPage(path,done,onFail,quiet){
 }
 function renderPage(page,focusId,query){
   currentPage=page;heading.textContent=page.title;backPage.textContent='Назад';
-  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=typeof query==='string'?query:(page.searchQuery||'');
+  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';search.value=typeof query==='string'?query:(page.searchQuery||'');
   var titles=el('titles');titles.className=page.kind==='films'||page.kind==='browse'?'film-grid':'option-list';
   // The provider's search results can include aliases and translated titles. Do not filter them again by the submitted term.
   var filter=page.searchQuery&&search.value.trim()===page.searchQuery?'':search.value.toLowerCase().replace(/ё/g,'е').trim();
@@ -195,6 +200,7 @@ function renderPage(page,focusId,query){
       var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
       if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;info.appendChild(desc);}
       b.onclick=function(){
+        cancelSearch();
         if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
         else requestPage('/catalog/page/'+entry.id,function(next){rememberPage(page,entry.id,search.value);renderPage(next);});
       };
@@ -206,29 +212,68 @@ function renderPage(page,focusId,query){
     card.button.hidden=!visible;
     if(visible){shown++;firstVisible=firstVisible||card.button;if(card.id===focusId)focus=card.button;}
   });
-  catalogSay(page.kind==='films'||page.kind==='browse'?(shown?'Найдено: '+shown+' / '+page.items.length:'Ничего не найдено. Измените запрос или выберите «Искать в Filmix».'):page.kind==='voices'?'Выберите озвучку':page.kind==='sections'?'Выберите категорию':'Выберите качество');
+  catalogSay(page.kind==='films'||page.kind==='browse'?(shown?'Найдено: '+shown+' / '+page.items.length:'Ничего не найдено. Измените запрос.'):page.kind==='voices'?'Выберите озвучку':page.kind==='sections'?'Выберите категорию':'Выберите качество');
   if(focus)focus.focus();else if(document.activeElement!==search){if(firstVisible)firstVisible.focus();else if(!backPage.hidden)backPage.focus();}
 }
 function goBack(){
-  if(busy)return;
+  cancelSearch();
+  if(busy&&!searchInFlight)return;
   if(!currentPage){requestPage('/catalog.json',function(data){homePage=data.page;renderPage(homePage);});return;}
   if(history.length||(currentPage!==homePage&&retained(homePage)))restoreLocalPage();
 }
 backPage.onclick=goBack;
-categoriesButton.onclick=function(){if(!currentPage)return;requestPage('/catalog/categories',function(next){rememberPage(currentPage,null,search.value);renderPage(next);});};
-function submitSearch(){
-  var term=search.value.trim();
-  if(term.length<2){catalogSay('Введите минимум 2 символа.');search.focus();return;}
-  var revision=searchRevision, sourcePage=currentPage;
-  requestPage('/catalog/search?q='+encodeURIComponent(term),function(next){
-    if(revision!==searchRevision||sourcePage!==currentPage)return;
-    rememberPage(sourcePage,null,term);
-    renderPage(next,null,term);
+categoriesButton.onclick=function(){cancelSearch();if(!currentPage)return;requestPage('/catalog/categories',function(next){rememberPage(currentPage,null,search.value);renderPage(next);});};
+function flushSearch(){
+  var pending=queuedSearch;
+  if(!pending||!pending.ready||searchInFlight)return;
+  queuedSearch=null;
+  if(pending.revision!==searchRevision||pending.page!==currentPage||search.hidden||item||!bindPanel.hidden||bindingBusy)return;
+  if(reviewRequired||localReviewPending()){catalogSay(reviewNotice);return;}
+  if(Date.now()<pauseUntil()){catalogSay(pauseNotice());return;}
+  if(busy){catalogSay('Запрос уже выполняется. Измените запрос после загрузки.');return;}
+  searchInFlight=true;
+  requestPage('/catalog/search?q='+encodeURIComponent(pending.term),function(next){
+    searchInFlight=false;
+    if(pending.revision===searchRevision&&pending.page===currentPage){
+      if(!pending.page.searchQuery)rememberPage(pending.page,null,pending.term);
+      renderPage(next,null,pending.term);
+    }
+    // Only the latest NEW query may follow a successful request.
+    flushSearch();
+  },function(){
+    searchInFlight=false;cancelSearch();
   });
 }
-globalSearch.onclick=submitSearch;
-search.addEventListener('keydown',function(e){if(e.key==='Enter'||e.keyCode===13){e.preventDefault();submitSearch();}});
-search.oninput=function(){searchRevision++;if(currentPage)renderPage(currentPage,null,search.value);};
+function scheduleSearch(){
+  cancelSearch();
+  if(!currentPage||search.hidden||item)return;
+  var term=search.value.trim();
+  if(!term&&currentPage.searchQuery){
+    var previous=history.pop();
+    if(previous&&retained(previous.page))renderPage(previous.page,null,'');
+    else if(retained(homePage))renderPage(homePage,null,'');
+    else renderPage(currentPage,null,'');
+    return;
+  }
+  renderPage(currentPage,null,search.value);
+  if(composingSearch)return;
+  if(reviewRequired||localReviewPending()){catalogSay(reviewNotice);return;}
+  if(Date.now()<pauseUntil()){catalogSay(pauseNotice());return;}
+  if(term.length<SEARCH_MIN){if(term)catalogSay('Введите минимум 3 символа для поиска по Filmix.');return;}
+  if(term===currentPage.searchQuery)return;
+  var pending={term:term,revision:searchRevision,page:currentPage,ready:false};
+  queuedSearch=pending;
+  searchTimer=setTimeout(function(){
+    searchTimer=null;
+    if(queuedSearch!==pending)return;
+    pending.ready=true;flushSearch();
+  },SEARCH_DELAY);
+  catalogSay('Поиск…');
+}
+search.addEventListener('compositionstart',function(){composingSearch=true;cancelSearch();});
+search.addEventListener('compositionend',function(){composingSearch=false;scheduleSearch();});
+search.oninput=scheduleSearch;
+search.addEventListener('keydown',function(e){if(e.key==='Enter'||e.keyCode===13){e.preventDefault();}});
 document.addEventListener('keydown',function(e){
   if(e.defaultPrevented||!catalogMode||item||!bindPanel.hidden)return;
   var k=e.key,c=e.keyCode;
@@ -236,7 +281,7 @@ document.addEventListener('keydown',function(e){
   if(document.activeElement===search&&(k==='ArrowLeft'||k==='ArrowRight'))return;
   var horizontal=k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39,vertical=k==='ArrowUp'||k==='ArrowDown'||c===38||c===40;
   if(!horizontal&&!vertical)return;
-  var candidates=[bindButton,categoriesButton,backPage,search,globalSearch].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
+  var candidates=[bindButton,categoriesButton,backPage,search].concat(Array.prototype.slice.call(el('titles').children)).filter(function(b){return !b.hidden;});
   var from=document.activeElement;if(candidates.indexOf(from)<0){if(candidates.length)candidates[0].focus();return;}
   var r=from.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,best=null,score=Infinity;
   var sign=k==='ArrowLeft'||k==='ArrowUp'||c===37||c===38?-1:1;
@@ -286,7 +331,7 @@ function bindingAction(action){
     }
   }catch(e){fail();}};req.send();
 }
-bindButton.onclick=function(){bindingAction('begin');};
+bindButton.onclick=function(){cancelSearch();bindingAction('begin');};
 bindConfirm.onclick=function(){bindingAction('confirm');};
 bindCancel.onclick=function(){bindPanel.hidden=true;bindButton.focus();bindingAction('cancel');bindPanel.hidden=true;};
 bindPanel.addEventListener('keydown',function(e){var k=e.key;if(k==='Escape'||k==='BrowserBack'||e.keyCode===461||e.keyCode===10009){e.preventDefault();bindCancel.click();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].indexOf(k)<0)return;var controls=[bindLink,bindConfirm,bindCancel].filter(function(b){return !b.hidden&&!b.disabled;});if(!controls.length)return;e.preventDefault();var pos=controls.indexOf(document.activeElement);controls[(Math.max(0,pos)+(k==='ArrowLeft'||k==='ArrowUp'?-1:1)+controls.length)%controls.length].focus();});
@@ -315,12 +360,12 @@ xhr.onload=function(){
 window.addEventListener('storage',function(event){
   if(!privateMode)return;
   if(event.key===reviewKey&&event.newValue==='pending'){
-    reviewRequired=true;catalogSay(reviewNotice);
+    cancelSearch();reviewRequired=true;catalogSay(reviewNotice);
     if(item){haltPrivatePlayback();say(reviewNotice);}
     return;
   }
   if(event.key!==pauseKey||Date.now()>=pauseUntil())return;
-  catalogSay(pauseNotice());
+  cancelSearch();catalogSay(pauseNotice());
   if(item&&!mediaFailed){haltPrivatePlayback();say(pauseNotice());}
 });
 if(privateMode&&localReviewPending()){
