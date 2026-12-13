@@ -119,7 +119,7 @@ search.maxLength=100;search.type='search';search.placeholder='Найти фил�
 backPage.textContent='Назад';backPage.hidden=true;
 heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));heading.parentNode.insertBefore(globalSearch,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
-var retainedPages=null, homePage=null;
+var retainedPages=null, homePage=null, searchRevision=0, failedPosters=new Set();
 function retained(page){return page&&(!retainedPages||retainedPages.indexOf(page.pageId)>=0);}
 function rememberPage(page,id,query){
   if(!retained(page))return;
@@ -162,9 +162,10 @@ function requestPage(path,done,onFail,quiet){
 }
 function renderPage(page,focusId,query){
   currentPage=page;heading.textContent=page.title;backPage.textContent='Назад';
-  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=query||'';
+  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=typeof query==='string'?query:(page.searchQuery||'');
   var titles=el('titles');titles.className=page.kind==='films'||page.kind==='browse'?'film-grid':'option-list';
-  var filter=search.value.toLowerCase().replace(/ё/g,'е').trim();
+  // The provider's search results can include aliases and translated titles. Do not filter them again by the submitted term.
+  var filter=page.searchQuery&&search.value.trim()===page.searchQuery?'':search.value.toLowerCase().replace(/ё/g,'е').trim();
   var shown=0,focus=null,firstVisible=null;
   if(renderedPage!==page){
     renderedPage=page;renderedCards=[];titles.textContent='';
@@ -172,9 +173,23 @@ function renderPage(page,focusId,query){
       var b=document.createElement('button');b.setAttribute('data-entry',entry.id);b.className='film-card';
       var key=entry.title.toLowerCase().replace(/ё/g,'е');
       b.hidden=Boolean(filter&&key.indexOf(filter)<0);
-      if(entry.poster&&Date.now()>=pauseUntil()&&'loading' in HTMLImageElement.prototype){
-        var img=document.createElement('img');img.className='film-poster';img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
-        img.onerror=function(){img.hidden=true;b.classList.remove('has-poster');};b.classList.add('has-poster');img.src=entry.poster;b.appendChild(img);
+      if(entry.poster&&!failedPosters.has(entry.poster)&&!reviewRequired&&!localReviewPending()&&Date.now()>=pauseUntil()&&'loading' in HTMLImageElement.prototype){
+        var img=document.createElement('img');
+        img.className='film-poster';img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
+        // Never stretch tiny source thumbnails into a full-size poster.
+        img.onload=function(){
+          var small=img.naturalWidth<150||img.naturalHeight<200;
+          b.classList.toggle('low-res-poster',small);
+          if(small){img.style.width=img.naturalWidth+'px';img.style.height=img.naturalHeight+'px';}
+          else{img.style.width='';img.style.height='';}
+        };
+        img.onerror=function(){
+          // <img> cannot distinguish 429 from a missing image. Render text without another request.
+          failedPosters.add(entry.poster);
+          if(failedPosters.size>256)failedPosters.delete(failedPosters.values().next().value);
+          img.hidden=true;b.classList.remove('has-poster','low-res-poster');
+        };
+        b.classList.add('has-poster');img.src=entry.poster;b.appendChild(img);
       }
       var info=document.createElement('div');info.className='film-info';b.appendChild(info);
       var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
@@ -204,14 +219,16 @@ categoriesButton.onclick=function(){if(!currentPage)return;requestPage('/catalog
 function submitSearch(){
   var term=search.value.trim();
   if(term.length<2){catalogSay('Введите минимум 2 символа.');search.focus();return;}
+  var revision=searchRevision, sourcePage=currentPage;
   requestPage('/catalog/search?q='+encodeURIComponent(term),function(next){
-    rememberPage(currentPage,null,search.value);
-    renderPage(next);
+    if(revision!==searchRevision||sourcePage!==currentPage)return;
+    rememberPage(sourcePage,null,term);
+    renderPage(next,null,term);
   });
 }
 globalSearch.onclick=submitSearch;
 search.addEventListener('keydown',function(e){if(e.key==='Enter'||e.keyCode===13){e.preventDefault();submitSearch();}});
-search.oninput=function(){if(currentPage)renderPage(currentPage,null,search.value);};
+search.oninput=function(){searchRevision++;if(currentPage)renderPage(currentPage,null,search.value);};
 document.addEventListener('keydown',function(e){
   if(e.defaultPrevented||!catalogMode||item||!bindPanel.hidden)return;
   var k=e.key,c=e.keyCode;

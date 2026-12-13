@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {createFilmCatalogSession,descriptionText,posterUrl} from './catalog-session.mjs';
+import {createFilmCatalogSession,descriptionText,posterUrl,posterDescriptors} from './catalog-session.mjs';
 import {createPlayerLab} from './lab.mjs';
 import {mediaHttpsUrl,prepareMediaUrl} from './media-transport.mjs';
 
@@ -193,4 +193,21 @@ test('direct quality list on film detail is playable without a redundant voice r
   const films=await catalog.home(),quality=await catalog.navigate(films.items[0].id);
   assert.equal(quality.kind,'quality');
   assert.equal((await catalog.play(quality.items[0].id)).title,'Film');
+});
+
+test('posters select one safe provider-supplied image before sending the card',()=>{
+  const thumb='https://img.example.com/small.jpg',full='https://img.example.com/full.jpg';
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,poster:full}),{poster:full});
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:'<img src="'+full+'">'}),{poster:full});
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:"<img src='"+thumb+"' data-src='"+full+"'>"}),{poster:full});
+  for(const description of ['<img src="https://other.example.com/full.jpg">','<img src="https://img.example.com/full.jpg?token=secret">','<script><img src="'+full+'"></script>','<!--<img src="'+full+'">-->','<img x-src="'+full+'">']){
+    assert.deepEqual(posterDescriptors({logo_30x30:thumb,description}),{poster:thumb});
+  }
+  assert.deepEqual(posterDescriptors({logo_30x30:'https://localhost/a.jpg',description:'<img src="'+full+'">'}),{});
+});
+test('search returns the submitted term as page metadata including cached results',async()=>{
+  const catalog=createFilmCatalogSession({home:async()=>({channels:[]}),search:async()=>({channels:[]})},'fixture');
+  const first=await catalog.search(' Леон ');
+  assert.equal(first.searchQuery,'Леон');
+  assert.equal((await catalog.search('Леон')).searchQuery,'Леон');
 });

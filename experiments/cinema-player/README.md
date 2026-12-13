@@ -73,3 +73,7 @@ After the prior cooldown, the catalog and binding check succeeded, but the first
 ## 13 Dec playback observation
 
 After the no-HEAD change reached main, the user confirmed four consecutive film changes without HTTP 429. This is a positive observation, not proof of the underlying CDN rate-limit mechanism. Keep playback transport and existing cooldown behavior unchanged while developing catalog UI.
+
+## Search results and image quality
+
+Live search returned relevant results for Интерстеллар and Теория большого взрыва on 13 Dec. The submitted term remains visible when results arrive, and server results are not filtered again by that same term. Editing the input still filters locally until an explicit new search. The catalog prefers explicitly provided full-size poster URLs, including a safe same-origin image from the existing description, using the thumbnail only when no valid larger descriptor is available. If an image request fails, the card stays readable without retrying or requesting a second image; the browser cannot distinguish HTTP 429 from other image errors. A late search response does not replace newer input. Small images are displayed at their natural size rather than enlarged into blurry posters. No guessed CDN paths or extra catalog/media requests. True high-resolution artwork depends on the descriptors Filmix supplies; real artwork availability still needs validation.
