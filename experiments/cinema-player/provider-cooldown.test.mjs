@@ -49,13 +49,20 @@ test('another process cannot start while a provider request is in flight',async 
   assert.equal(await b.run(()=>42),42);
 });
 
-test('an uncertain browser failure pauses new provider calls without labelling it HTTP 429',async t=>{
+test('unknown native failure does not expire or turn into a fake 429',async t=>{
   const dir=await temp(t);let now=1000;
-  const a=createProviderCooldown(dir,{now:()=>now}),b=createProviderCooldown(dir,{now:()=>now});
+  const a=createProviderCooldown(dir,{now:()=>now});
   await a.recordMediaFailure();
-  await assert.rejects(b.run(()=>assert.fail('upstream call')),{status:503,retryAfter:30});
-  now+=30000;
-  assert.equal(await b.run(()=>42),42);
+  for(const advance of [0,30_000,3_600_000,36_000_000]){
+    now=1000+advance;
+    await assert.rejects(createProviderCooldown(dir,{now:()=>now}).run(()=>assert.fail('upstream call')),
+      e=>e.status===503&&e.reviewRequired===true&&e.retryAfter===undefined);
+  }
+  const deadline=now+3600000;
+  await a.resolveMediaFailure({blockedUntil:deadline});
+  await assert.rejects(a.run(()=>assert.fail('too early')),{status:429,retryAfter:3600});
+  now=deadline;
+  assert.equal(await a.run(()=>42),42);
 });
 
 test('valid HTTP date and numeric Retry-After are rounded up and never shortened',()=>{
@@ -73,11 +80,12 @@ test('invalid saved cooldown fails closed',async t=>{
   await assert.rejects(createProviderCooldown(dir).run(()=>assert.fail('upstream call')));
 });
 
-test('short local throttle never shortens a confirmed provider deadline',async t=>{
+test('a browser report and verified non-429 classification never shorten a confirmed provider deadline',async t=>{
   const dir=await temp(t);let now=1000;
   const provider=createProviderCooldown(dir,{now:()=>now});
   await assert.rejects(provider.run(async()=>{throw Object.assign(Error('limited'),{status:429,retryAfter:36000});}),{status:429,retryAfter:36000});
-  assert.equal(await provider.recordMediaFailure(),30);
+  await provider.recordMediaFailure();
+  await provider.resolveMediaFailure({confirmedNonLimit:true});
   now+=30000;
   await assert.rejects(provider.run(()=>assert.fail('upstream call')),{status:429,retryAfter:35970});
 });
