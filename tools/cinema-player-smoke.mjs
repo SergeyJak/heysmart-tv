@@ -49,8 +49,9 @@ try{
   assert.equal(await page.evaluate(()=>document.activeElement.parentNode.id),'titles');
   console.log('Cinema player: failed-source recovery, real WebM playback, remote pause/seek/exit OK');
   const filmId='1'.repeat(32),voiceId='2'.repeat(32),qualityId='3'.repeat(32),secondQualityId='5'.repeat(32),key='b'.repeat(64);
-  const calls=[];
+  const calls=[],searchCalls=[];
   const catalog={
+    search:async term=>{searchCalls.push(term);return {kind:'browse',title:'Поиск: '+term,items:[{id:filmId,title:'Тестовый фильм',action:'page'}]};},
     home:async()=>({kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
     navigate:async id=>{calls.push(id);return id===filmId?{kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
     play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
@@ -83,7 +84,18 @@ try{
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('input[type=search]').inputValue(),'тестовый');
     assert.equal(await page.locator('#titles button:visible').count(),1);
-    console.log('Cinema catalog: local filtering, voice/quality navigation, direct playback and return focus OK');
+    assert.deepEqual(searchCalls,[]);
+    await page.locator('input[type=search]').fill('Леон');
+    assert.equal(await page.locator('#titles button:visible').count(),0);
+    assert.deepEqual(searchCalls,[]);
+    await page.getByRole('button',{name:'Искать в Filmix',exact:true}).click();
+    await page.getByRole('heading',{name:'Поиск: Леон'}).waitFor();
+    assert.deepEqual(searchCalls,['Леон']);
+    assert.equal(await page.locator('#titles button:visible').count(),1);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
+    assert.equal(await page.locator('#titles button:visible').count(),0);
+    console.log('Cinema catalog: explicit search, local filtering, voice/quality navigation, direct playback and return focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}
   // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
   for(const mode of ['catalog','preview']){
