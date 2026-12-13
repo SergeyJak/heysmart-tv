@@ -119,6 +119,22 @@ search.maxLength=100;search.type='search';search.placeholder='Найти фил�
 backPage.textContent='Назад';backPage.hidden=true;
 heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));heading.parentNode.insertBefore(globalSearch,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
+var retainedPages=null, homePage=null;
+function retained(page){return page&&(!retainedPages||retainedPages.indexOf(page.pageId)>=0);}
+function rememberPage(page,id,query){
+  if(!retained(page))return;
+  history.push({page:page,id:id,query:query});
+  if(history.length>32)history.shift();
+}
+function restoreLocalPage(){
+  var previous=history.pop();
+  if(previous){renderPage(previous.page,previous.id,previous.query);return;}
+  if(retained(homePage)){renderPage(homePage);return;}
+  // A replacement session can invalidate even Home. Fetch it only on an explicit Back.
+  currentPage=null;renderedPage=null;renderedCards=[];el('titles').textContent='';
+  search.hidden=globalSearch.hidden=categoriesButton.hidden=true;
+  backPage.textContent='К списку фильмов';backPage.hidden=false;backPage.focus();
+}
 function requestPage(path,done,onFail,quiet){
   function report(message){if(!quiet)catalogSay(message);if(onFail)onFail(message);}
   if(busy||bindingBusy){report('Запрос уже выполняется.');return;}
@@ -132,6 +148,11 @@ function requestPage(path,done,onFail,quiet){
     busy=false;
     try{
       var body=JSON.parse(req.responseText);
+      if(Array.isArray(body.retainedPageIds)){
+        retainedPages=body.retainedPageIds;
+        history=history.filter(function(h){return retained(h.page);});
+        if(req.status===404&&!retained(currentPage))restoreLocalPage();
+      }
       if(req.status===503&&body.reviewRequired){reviewRequired=true;if(item){haltPrivatePlayback();say(reviewNotice);}report(reviewNotice);return;}
       if(req.status===429||req.status===503&&body.retryAfter){rememberPause(Number(body.retryAfter)||3600);if(item){haltPrivatePlayback();say(pauseNotice());}report(pauseNotice());return;}
       if(req.status!==200){report(body.error||'Недоступно.');return;}
@@ -140,8 +161,8 @@ function requestPage(path,done,onFail,quiet){
   };req.send();
 }
 function renderPage(page,focusId,query){
-  currentPage=page;heading.textContent=page.title;
-  backPage.hidden=!history.length;categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=query||'';
+  currentPage=page;heading.textContent=page.title;backPage.textContent='Назад';
+  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=query||'';
   var titles=el('titles');titles.className=page.kind==='films'||page.kind==='browse'?'film-grid':'option-list';
   var filter=search.value.toLowerCase().replace(/ё/g,'е').trim();
   var shown=0,focus=null,firstVisible=null;
@@ -160,7 +181,7 @@ function renderPage(page,focusId,query){
       if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;info.appendChild(desc);}
       b.onclick=function(){
         if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
-        else requestPage('/catalog/page/'+entry.id,function(next){history.push({page:page,id:entry.id,query:search.value});renderPage(next);});
+        else requestPage('/catalog/page/'+entry.id,function(next){rememberPage(page,entry.id,search.value);renderPage(next);});
       };
       renderedCards.push({button:b,key:key,id:entry.id});titles.appendChild(b);
     });
@@ -173,14 +194,18 @@ function renderPage(page,focusId,query){
   catalogSay(page.kind==='films'||page.kind==='browse'?(shown?'Найдено: '+shown+' / '+page.items.length:'Ничего не найдено. Измените запрос или выберите «Искать в Filmix».'):page.kind==='voices'?'Выберите озвучку':page.kind==='sections'?'Выберите категорию':'Выберите качество');
   if(focus)focus.focus();else if(document.activeElement!==search){if(firstVisible)firstVisible.focus();else if(!backPage.hidden)backPage.focus();}
 }
-function goBack(){if(busy||!history.length)return;var previous=history.pop();renderPage(previous.page,previous.id,previous.query);}
+function goBack(){
+  if(busy)return;
+  if(!currentPage){requestPage('/catalog.json',function(data){homePage=data.page;renderPage(homePage);});return;}
+  if(history.length||(currentPage!==homePage&&retained(homePage)))restoreLocalPage();
+}
 backPage.onclick=goBack;
-categoriesButton.onclick=function(){if(!currentPage)return;requestPage('/catalog/categories',function(next){history.push({page:currentPage,id:null,query:search.value});renderPage(next);});};
+categoriesButton.onclick=function(){if(!currentPage)return;requestPage('/catalog/categories',function(next){rememberPage(currentPage,null,search.value);renderPage(next);});};
 function submitSearch(){
   var term=search.value.trim();
   if(term.length<2){catalogSay('Введите минимум 2 символа.');search.focus();return;}
   requestPage('/catalog/search?q='+encodeURIComponent(term),function(next){
-    history.push({page:currentPage,id:null,query:search.value});
+    rememberPage(currentPage,null,search.value);
     renderPage(next);
   });
 }
@@ -259,7 +284,7 @@ xhr.onload=function(){
     var data=JSON.parse(xhr.responseText);
     privateMode=privateMode||data.provider==='filmix-catalog'||data.provider==='filmix-preview';
     if(data.provider==='filmix-catalog'){
-      catalogMode=true;catalog.classList.add('cinema-catalog');catalog.querySelector('h1').textContent='Кинотеатр';catalog.querySelector('header p').textContent='Выберите фильм';renderPage(data.page);return;
+      catalogMode=true;catalog.classList.add('cinema-catalog');catalog.querySelector('h1').textContent='Кинотеатр';catalog.querySelector('header p').textContent='Выберите фильм';homePage=data.page;renderPage(homePage);return;
     }
     data.items.forEach(function(entry){
       var b=document.createElement('button');b.textContent=entry.title+' · '+entry.description;
