@@ -153,6 +153,41 @@ try{
     await page.getByRole('heading',{name:'Поиск: Дюна'}).waitFor();
     assert.equal(await searchBox.inputValue(),'Дюна');
     assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна']);
+    function holdSearch(term){
+      let release,started;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const received=new Promise(resolve=>{started=resolve;});
+      const installed=page.route(url=>url.pathname==='/catalog/search'&&url.searchParams.get('q')===term,async route=>{
+        started();await gate;return route.continue();
+      });
+      return {release,received,installed};
+    }
+    // A remote-control selection during search must run once, without waiting for a second click.
+    const selecting=holdSearch('Тестовый');
+    await selecting.installed;
+    await searchBox.fill('Тестовый');
+    await selecting.received;
+    const callsBeforeSelection=calls.length;
+    await page.locator('#titles button:visible').first().focus();
+    await page.keyboard.press('Enter');
+    assert.equal(calls.length,callsBeforeSelection);
+    selecting.release();
+    await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();
+    assert.deepEqual(calls.slice(callsBeforeSelection),[filmId]);
+    await page.keyboard.press('Escape');
+    // Re-entering the active term uses the response already in flight.
+    const repeating=holdSearch('Повторяемый');
+    await repeating.installed;
+    await searchBox.fill('Повторяемый');
+    await repeating.received;
+    await searchBox.fill('Промежуток');
+    await delay(900);
+    await searchBox.fill('Повторяемый');
+    await delay(900);
+    repeating.release();
+    await page.getByRole('heading',{name:'Поиск: Повторяемый'}).waitFor();
+    await delay(950);
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна','Тестовый','Повторяемый']);
     // Even a newer queued query must not be sent after an observed provider 429.
     let releaseLimit,notifyLimitStarted;
     const limitGate=new Promise(resolve=>{releaseLimit=resolve;});
@@ -168,7 +203,7 @@ try{
     await until(page,()=>document.querySelector('#catalog-status').textContent.includes('приостановлены'));
     await searchBox.fill('Ещё запрос');
     await delay(950);
-    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна','Лимит']);
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна','Тестовый','Повторяемый','Лимит']);
     assert.equal(await searchBox.inputValue(),'Ещё запрос');
     console.log('Cinema catalog: debounced search, latest-only queue, no retries after 429 and focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}

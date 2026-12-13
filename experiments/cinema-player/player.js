@@ -119,11 +119,17 @@ backPage.textContent='Назад';backPage.hidden=true;
 heading.parentNode.insertBefore(categoriesButton,el('titles'));heading.parentNode.insertBefore(backPage,el('titles'));heading.parentNode.insertBefore(search,el('titles'));
 function catalogSay(text){el('catalog-status').textContent=text;}
 var retainedPages=null, homePage=null, searchRevision=0, failedPosters=new Set();
-var searchTimer=null, queuedSearch=null, searchInFlight=false, composingSearch=false;
+var searchTimer=null, queuedSearch=null, searchInFlight=false, composingSearch=false, afterSearch=null;
 var SEARCH_DELAY=800, SEARCH_MIN=3;
 function cancelSearch(){
-  searchRevision++;queuedSearch=null;
+  searchRevision++;queuedSearch=null;afterSearch=null;
   if(searchTimer!==null){clearTimeout(searchTimer);searchTimer=null;}
+}
+function afterActiveSearch(action){
+  cancelSearch();
+  // No second portal operation while a search is running. Honor the user's latest action after success.
+  if(searchInFlight){afterSearch=action;catalogSay('Загрузка…');return;}
+  action();
 }
 function retained(page){return page&&(!retainedPages||retainedPages.indexOf(page.pageId)>=0);}
 function rememberPage(page,id,query){
@@ -200,9 +206,11 @@ function renderPage(page,focusId,query){
       var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
       if(entry.description){var desc=document.createElement('span');desc.textContent=entry.description;info.appendChild(desc);}
       b.onclick=function(){
-        cancelSearch();
-        if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
-        else requestPage('/catalog/page/'+entry.id,function(next){rememberPage(page,entry.id,search.value);renderPage(next);});
+        afterActiveSearch(function(){
+          if(currentPage!==page)return;
+          if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
+          else requestPage('/catalog/page/'+entry.id,function(next){rememberPage(page,entry.id,search.value);renderPage(next);});
+        });
       };
       renderedCards.push({button:b,key:key,id:entry.id});titles.appendChild(b);
     });
@@ -222,7 +230,7 @@ function goBack(){
   if(history.length||(currentPage!==homePage&&retained(homePage)))restoreLocalPage();
 }
 backPage.onclick=goBack;
-categoriesButton.onclick=function(){cancelSearch();if(!currentPage)return;requestPage('/catalog/categories',function(next){rememberPage(currentPage,null,search.value);renderPage(next);});};
+categoriesButton.onclick=function(){afterActiveSearch(function(){if(!currentPage)return;requestPage('/catalog/categories',function(next){rememberPage(currentPage,null,search.value);renderPage(next);});});};
 function flushSearch(){
   var pending=queuedSearch;
   if(!pending||!pending.ready||searchInFlight)return;
@@ -234,7 +242,11 @@ function flushSearch(){
   searchInFlight=true;
   requestPage('/catalog/search?q='+encodeURIComponent(pending.term),function(next){
     searchInFlight=false;
-    if(pending.revision===searchRevision&&pending.page===currentPage){
+    if(afterSearch){var action=afterSearch;afterSearch=null;action();return;}
+    // Typing away and back to the in-flight term can reuse its result without a second request.
+    var sameQueued=queuedSearch&&queuedSearch.revision===searchRevision&&queuedSearch.page===currentPage&&queuedSearch.term===pending.term;
+    if(pending.page===currentPage&&(pending.revision===searchRevision||sameQueued)){
+      cancelSearch();
       if(!pending.page.searchQuery)rememberPage(pending.page,null,pending.term);
       renderPage(next,null,pending.term);
     }
@@ -331,7 +343,7 @@ function bindingAction(action){
     }
   }catch(e){fail();}};req.send();
 }
-bindButton.onclick=function(){cancelSearch();bindingAction('begin');};
+bindButton.onclick=function(){afterActiveSearch(function(){bindingAction('begin');});};
 bindConfirm.onclick=function(){bindingAction('confirm');};
 bindCancel.onclick=function(){bindPanel.hidden=true;bindButton.focus();bindingAction('cancel');bindPanel.hidden=true;};
 bindPanel.addEventListener('keydown',function(e){var k=e.key;if(k==='Escape'||k==='BrowserBack'||e.keyCode===461||e.keyCode===10009){e.preventDefault();bindCancel.click();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].indexOf(k)<0)return;var controls=[bindLink,bindConfirm,bindCancel].filter(function(b){return !b.hidden&&!b.disabled;});if(!controls.length)return;e.preventDefault();var pos=controls.indexOf(document.activeElement);controls[(Math.max(0,pos)+(k==='ArrowLeft'||k==='ArrowUp'?-1:1)+controls.length)%controls.length].focus();});
