@@ -53,7 +53,7 @@ try{
   const retainedPageIds=()=>expireSearch?['home']:['home','results','voices','qualities'];
   const catalog={
     retainedPageIds,
-    search:async term=>{searchCalls.push(term);return {pageId:'results',kind:'browse',title:'Поиск: '+term,searchQuery:term,items:[{id:filmId,title:'Тестовый фильм',action:'page',poster:'https://img.example.test/'+(term==='Остров'?'limited.jpg':'small.jpg'),posterFallback:'https://img.example.test/thumb.jpg'}]};},
+    search:async term=>{searchCalls.push(term);if(term==='Лимит')throw Object.assign(Error('limited'),{status:429,retryAfter:3600});return {pageId:'results',kind:'browse',title:'Поиск: '+term,searchQuery:term,items:[{id:filmId,title:'Тестовый фильм',action:'page',poster:'https://img.example.test/'+(term==='Остров'?'limited.jpg':'small.jpg'),posterFallback:'https://img.example.test/thumb.jpg'}]};},
     home:async()=>({pageId:'home',kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
     navigate:async id=>{calls.push(id);if(expireSearch)throw Object.assign(Error('stale'),{status:404});return id===filmId?{pageId:'voices',kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{pageId:'qualities',kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
     play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
@@ -69,7 +69,9 @@ try{
     await page.locator('#titles button').first().waitFor();
     assert.equal(await page.locator('#titles button').count(),2);
     const originalCard=await page.locator('#titles button').first().elementHandle();
-    await page.locator('input[type=search]').fill('тестовый');
+    await page.locator('input[type=search]').fill('те');
+    await delay(950);
+    assert.deepEqual(searchCalls,[]);
     assert.equal(await page.locator('#titles button:visible').count(),1);
     assert.equal(await originalCard.evaluate(card=>card===document.querySelector('#titles button')),true);
     await page.locator('#titles button').first().focus();await page.keyboard.press('Enter');
@@ -88,71 +90,122 @@ try{
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
-    assert.equal(await page.locator('input[type=search]').inputValue(),'тестовый');
+    assert.equal(await page.locator('input[type=search]').inputValue(),'те');
     assert.equal(await page.locator('#titles button:visible').count(),1);
     assert.deepEqual(searchCalls,[]);
-    await page.locator('input[type=search]').fill('Леон');
-    assert.equal(await page.locator('#titles button:visible').count(),0);
+    const searchBox=page.locator('input[type=search]');
+    assert.equal(await page.getByRole('button',{name:'Искать в Filmix',exact:true}).count(),0);
+    // Rapid input stays local until a single 800 ms quiet period.
+    await searchBox.fill('Лео');
+    await delay(150);
+    await searchBox.fill('Леон');
     assert.deepEqual(searchCalls,[]);
-    await page.getByRole('button',{name:'Искать в Filmix',exact:true}).click();
     await page.getByRole('heading',{name:'Поиск: Леон'}).waitFor();
     assert.deepEqual(searchCalls,['Леон']);
+    assert.equal(await searchBox.inputValue(),'Леон');
     assert.equal(await page.locator('#titles button:visible').count(),1);
-    assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
+    assert.equal(await searchBox.evaluate(e=>document.activeElement===e),true);
     await page.locator('#titles .low-res-poster').waitFor();
     assert.equal(await page.locator('#titles img').evaluate(img=>img.naturalWidth),64);
     assert.ok(await page.locator('#titles img').evaluate(img=>img.getBoundingClientRect().width<=64));
-    await page.locator('input[type=search]').fill('несуществующее');
-    assert.equal(await page.locator('#titles button:visible').count(),0);
-    await page.locator('input[type=search]').fill('Леон');
-    assert.equal(await page.locator('#titles button:visible').count(),1);
-    assert.deepEqual(searchCalls,['Леон']);
+    // Back and clearing the input never automatically submit another query.
     await page.keyboard.press('Escape');
-    assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
-    assert.equal(await page.locator('#titles button:visible').count(),0);
-    await page.getByRole('button',{name:'Искать в Filmix',exact:true}).click();
-    await page.getByRole('heading',{name:'Поиск: Леон'}).waitFor();
+    assert.equal(await searchBox.inputValue(),'Леон');
+    await delay(950);assert.deepEqual(searchCalls,['Леон']);
+    await searchBox.fill('Леон 2');
+    await page.getByRole('heading',{name:'Поиск: Леон 2'}).waitFor();
     await page.locator('#titles .low-res-poster').waitFor();
     const localRequests=[];
     page.on('request',req=>{if(new URL(req.url()).origin===new URL(page.url()).origin)localRequests.push(new URL(req.url()).pathname);});
     expireSearch=true;
     await page.locator('#titles button:visible').first().click();
     await page.getByRole('heading',{name:'Фильмы',exact:true}).waitFor();
-    assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
+    assert.equal(await searchBox.inputValue(),'Леон 2');
     assert.deepEqual(localRequests,['/catalog/page/'+filmId]);
     assert.match(await page.locator('#catalog-status').textContent(),/Карточка больше недоступна/);
-    const searchBox=page.locator('input[type=search]');
-    const providerSearch=page.getByRole('button',{name:'Искать в Filmix',exact:true});
+    expireSearch=false;
     const limitedPoster=page.waitForResponse(res=>res.url()==='https://img.example.test/limited.jpg');
     await searchBox.fill('Остров');
-    await providerSearch.click();
     assert.equal((await limitedPoster).status(),429);
     await page.locator('#titles img[hidden]').waitFor({state:'attached'});
     assert.equal(fallbackImages,0,'an opaque image error must not trigger a second request');
-    await page.keyboard.press('Escape');
-    await page.evaluate(()=>{
-      const previousOpen=XMLHttpRequest.prototype.open;
-      window.slowSearchCompleted=false;
-      XMLHttpRequest.prototype.open=function(method,url){
-        if(new URL(url,location.href).searchParams.get('q')==='Медленный')
-          this.addEventListener('loadend',()=>{window.slowSearchCompleted=true;},{once:true});
-        return previousOpen.apply(this,arguments);
-      };
-    });
+    await searchBox.fill('');
+    await page.getByRole('heading',{name:'Фильмы',exact:true}).waitFor();
+    await delay(950);assert.deepEqual(searchCalls,['Леон','Леон 2','Остров']);
+    // A slow query must not replace newer input; only the newest queued term may follow.
     let letSearchFinish;
     const searchGate=new Promise(resolve=>{letSearchFinish=resolve;});
+    let notifyStarted;
+    const slowStarted=new Promise(resolve=>{notifyStarted=resolve;});
     await page.route(url=>url.pathname==='/catalog/search',async route=>{
-      if(new URL(route.request().url()).searchParams.get('q')==='Медленный')await searchGate;
+      if(new URL(route.request().url()).searchParams.get('q')==='Медленный'){notifyStarted();await searchGate;}
       return route.continue();
     });
     await searchBox.fill('Медленный');
-    await providerSearch.click();
+    await slowStarted;
+    await searchBox.fill('Промежуточный');
+    await delay(900);
     await searchBox.fill('Дюна');
+    await delay(900);
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров']);
+    assert.equal(await searchBox.inputValue(),'Дюна');
     letSearchFinish();
-    await until(page,()=>window.slowSearchCompleted);
-    assert.equal(await searchBox.inputValue(),'Дюна','a late response must preserve newer input');
-    assert.equal(await page.getByRole('heading',{name:'Фильмы',exact:true}).count(),1);
-    console.log('Cinema catalog: explicit search, no poster retry, late-response protection and return focus OK');
+    await page.getByRole('heading',{name:'Поиск: Дюна'}).waitFor();
+    assert.equal(await searchBox.inputValue(),'Дюна');
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна']);
+    function holdSearch(term){
+      let release,started;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const received=new Promise(resolve=>{started=resolve;});
+      const installed=page.route(url=>url.pathname==='/catalog/search'&&url.searchParams.get('q')===term,async route=>{
+        started();await gate;return route.continue();
+      });
+      return {release,received,installed};
+    }
+    // A remote-control selection during search must run once, without waiting for a second click.
+    const selecting=holdSearch('Тестовый');
+    await selecting.installed;
+    await searchBox.fill('Тестовый');
+    await selecting.received;
+    const callsBeforeSelection=calls.length;
+    await page.locator('#titles button:visible').first().focus();
+    await page.keyboard.press('Enter');
+    assert.equal(calls.length,callsBeforeSelection);
+    selecting.release();
+    await page.getByRole('button',{name:'Озвучка',exact:true}).waitFor();
+    assert.deepEqual(calls.slice(callsBeforeSelection),[filmId]);
+    await page.keyboard.press('Escape');
+    // Re-entering the active term uses the response already in flight.
+    const repeating=holdSearch('Повторяемый');
+    await repeating.installed;
+    await searchBox.fill('Повторяемый');
+    await repeating.received;
+    await searchBox.fill('Промежуток');
+    await delay(900);
+    await searchBox.fill('Повторяемый');
+    await delay(900);
+    repeating.release();
+    await page.getByRole('heading',{name:'Поиск: Повторяемый'}).waitFor();
+    await delay(950);
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна','Тестовый','Повторяемый']);
+    // Even a newer queued query must not be sent after an observed provider 429.
+    let releaseLimit,notifyLimitStarted;
+    const limitGate=new Promise(resolve=>{releaseLimit=resolve;});
+    const limitStarted=new Promise(resolve=>{notifyLimitStarted=resolve;});
+    await page.route(url=>url.pathname==='/catalog/search'&&url.searchParams.get('q')==='Лимит',async route=>{
+      notifyLimitStarted();await limitGate;return route.continue();
+    });
+    await searchBox.fill('Лимит');
+    await limitStarted;
+    await searchBox.fill('Новый запрос');
+    await delay(900);
+    releaseLimit();
+    await until(page,()=>document.querySelector('#catalog-status').textContent.includes('приостановлены'));
+    await searchBox.fill('Ещё запрос');
+    await delay(950);
+    assert.deepEqual(searchCalls,['Леон','Леон 2','Остров','Медленный','Дюна','Тестовый','Повторяемый','Лимит']);
+    assert.equal(await searchBox.inputValue(),'Ещё запрос');
+    console.log('Cinema catalog: debounced search, latest-only queue, no retries after 429 and focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}
   // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
   for(const mode of ['catalog','preview']){
