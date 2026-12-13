@@ -110,8 +110,9 @@ try{
     assert.equal(await page.locator('#titles button:visible').count(),0);
     await page.getByRole('button',{name:'Искать в Filmix',exact:true}).click();
     await page.getByRole('heading',{name:'Поиск: Леон'}).waitFor();
+    await page.locator('#titles .low-res-poster').waitFor();
     const localRequests=[];
-    page.on('request',req=>localRequests.push(new URL(req.url()).pathname));
+    page.on('request',req=>{if(new URL(req.url()).origin===new URL(page.url()).origin)localRequests.push(new URL(req.url()).pathname);});
     expireSearch=true;
     await page.locator('#titles button:visible').first().click();
     await page.getByRole('heading',{name:'Фильмы',exact:true}).waitFor();
