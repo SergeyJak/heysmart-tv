@@ -149,7 +149,7 @@ try{
     await providerSearch.click();
     await searchBox.fill('Дюна');
     letSearchFinish();
-    await page.waitForFunction(()=>window.slowSearchCompleted);
+    await until(page,()=>window.slowSearchCompleted);
     assert.equal(await searchBox.inputValue(),'Дюна','a late response must preserve newer input');
     assert.equal(await page.getByRole('heading',{name:'Фильмы',exact:true}).count(),1);
     console.log('Cinema catalog: explicit search, no poster retry, late-response protection and return focus OK');
