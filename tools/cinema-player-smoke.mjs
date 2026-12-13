@@ -263,6 +263,63 @@ try{
     assert.equal(await searchBox.inputValue(),'Ещё запрос');
     console.log('Cinema catalog: debounced search, latest-only queue, no retries after 429 and focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}
+  // Audio options are resolved on demand; the first is selected without probing others.
+  {
+    const voice2='7'.repeat(32),voice3='8'.repeat(32),alternateQuality='9'.repeat(32);
+    const audioCalls=[],audioPlayCalls=[];let single=false;
+    const audioCatalog={
+      home:async()=>({pageId:'home',kind:'films',title:'Фильмы',items:[{id:filmId,title:'Фильм',action:'page'}]}),
+      navigate:async id=>{
+        audioCalls.push(id);
+        if(id===filmId)return {kind:'voices',pageId:'audio-options',title:'Фильм',audioChoices:true,items:[{id:voiceId,title:'Дубляж',action:'page'},...(!single?[{id:voice2,title:'Многоголосый',action:'page'},{id:voice3,title:'Оригинал',action:'page'}]:[])]};
+        if(id===voiceId)return {kind:'quality',pageId:'dub',title:'Фильм',items:[{id:qualityId,title:'720p',action:'play'},{id:bestQualityId,title:'4K UHD',action:'play'}]};
+        if(id===voice2)return {kind:'quality',pageId:'multi',title:'Фильм',items:[{id:secondQualityId,title:'480p',action:'play'},{id:alternateQuality,title:'FullHD (1080)',action:'play'}]};
+        throw Object.assign(Error('limited'),{status:429,retryAfter:3600});
+      },
+      play:async id=>{audioPlayCalls.push(id);return {id,title:'Фильм',sources:[{label:id===bestQualityId?'4K UHD':id===alternateQuality?'FullHD (1080)':id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
+    };
+    const audioServer=createPlayerLab({preview:{key,catalog:audioCatalog}});
+    audioServer.listen(0,'127.0.0.1');await once(audioServer,'listening');
+    try{
+      await page.goto('http://127.0.0.1:'+audioServer.address().port+'/open/'+key);
+      await page.locator('#titles button').first().click();
+      await until(page,()=>document.querySelector('video').currentTime>.25);
+      assert.deepEqual(audioCalls,[filmId,voiceId]);
+      assert.deepEqual(audioPlayCalls,[bestQualityId]);
+      assert.equal(await page.locator('#source').textContent(),'4K UHD');
+      assert.match(await page.locator('#audio').textContent(),/Дубляж/);
+      await page.locator('#forward').click();
+      await until(page,()=>document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+      await page.locator('#audio').click();
+      assert.equal(await page.locator('#quality-menu button[aria-pressed=true]').textContent(),'Дубляж');
+      await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+      await until(page,()=>document.querySelector('#source').textContent==='FullHD (1080)'&&document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+      assert.deepEqual(audioCalls,[filmId,voiceId,voice2]);
+      assert.deepEqual(audioPlayCalls,[bestQualityId,alternateQuality]);
+      await page.locator('#source').click();
+      assert.deepEqual(await page.locator('#quality-menu button').allTextContents(),['FullHD (1080)','480p']);
+      await page.getByRole('button',{name:'480p',exact:true}).click();
+      await until(page,()=>document.querySelector('#source').textContent==='480p'&&document.querySelector('video').currentTime>=9.8&&!document.querySelector('video').seeking);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#playback').isVisible(),false);
+      await page.getByRole('heading',{name:'Фильмы',exact:true}).waitFor();
+      single=true;
+      await page.locator('#titles button').first().click();
+      await until(page,()=>document.querySelector('video').currentTime>.25);
+      assert.equal(await page.locator('#audio').isVisible(),false);
+      assert.equal(await page.locator('#source').textContent(),'4K UHD');
+      await page.keyboard.press('Escape');
+      single=false;
+      await page.locator('#titles button').first().click();
+      await until(page,()=>document.querySelector('video').currentTime>.25);
+      await page.locator('#audio').click();
+      await page.getByRole('button',{name:'Оригинал',exact:true}).click();
+      await until(page,()=>document.querySelector('#status').textContent.includes('приостановлены'));
+      assert.equal(await page.locator('video').getAttribute('src'),null);
+      assert.equal(await page.locator('#audio').isDisabled(),true);
+      assert.deepEqual(audioPlayCalls,[bestQualityId,alternateQuality,secondQualityId,bestQualityId,bestQualityId]);
+    }finally{await new Promise(resolve=>audioServer.close(resolve));}
+  }
   // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
   for(const mode of ['catalog','preview']){
     const url='https://media.example.test/blocked.mp4';
