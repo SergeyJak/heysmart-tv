@@ -57,6 +57,19 @@ export function createPlayerLab({preview=null}={}) {
     if(req.url==='/binding/status'&&preview?.binding)return send(200,'application/json',JSON.stringify({enabled:true}));
     if(preview?.catalog){
       const match=/^\/catalog\/(page|play)\/([a-f0-9]{32})$/.exec(req.url);
+      if(req.method==='GET'&&req.url.startsWith('/catalog/search?')){
+        try{
+          const params=new URLSearchParams(req.url.slice('/catalog/search?'.length));
+          if([...params.keys()].length!==1||!params.has('q'))return send(400,'application/json',JSON.stringify({error:'Некорректный запрос.'}));
+          if(preview.provider)await preview.provider.assertReady();
+          const result=await preview.catalog.search(params.get('q'));
+          return send(200,'application/json',JSON.stringify(result));
+        }catch(error){
+          const code=[400,404,409,429,503].includes(error.status)?error.status:502;
+          if(error.retryAfter&&(code===429||code===503))headers['Retry-After']=String(error.retryAfter);
+          return send(code,'application/json',JSON.stringify({error:code===400?'Введите от 2 до 100 символов.':code===404?'Поиск недоступен.':code===429?'Сервер ограничил запросы.':code===409?'Запрос уже выполняется.':'Поиск временно недоступен.',retryAfter:error.retryAfter,reviewRequired:error.reviewRequired===true}));
+        }
+      }
       if(req.url==='/catalog.json'||req.url==='/catalog/categories'||match){
         try{
           const body=match?await (match[1]==='page'?preview.catalog.navigate(match[2]):preview.catalog.play(match[2])):req.url==='/catalog/categories'?await preview.catalog.categories():{provider:'filmix-catalog',page:await preview.catalog.home()};
