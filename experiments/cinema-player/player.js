@@ -162,9 +162,10 @@ function requestPage(path,done,onFail,quiet){
 }
 function renderPage(page,focusId,query){
   currentPage=page;heading.textContent=page.title;backPage.textContent='Назад';
-  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=query||'';
+  backPage.hidden=!history.length&&(!retained(homePage)||page===homePage);categoriesButton.hidden=page.kind==='sections';search.hidden=page.kind!=='films'&&page.kind!=='browse';globalSearch.hidden=search.hidden;search.value=typeof query==='string'?query:(page.searchQuery||'');
   var titles=el('titles');titles.className=page.kind==='films'||page.kind==='browse'?'film-grid':'option-list';
-  var filter=search.value.toLowerCase().replace(/ё/g,'е').trim();
+  // The provider's search results can include aliases and translated titles. Do not filter them again by the submitted term.
+  var filter=page.searchQuery&&search.value.trim()===page.searchQuery?'':search.value.toLowerCase().replace(/ё/g,'е').trim();
   var shown=0,focus=null,firstVisible=null;
   if(renderedPage!==page){
     renderedPage=page;renderedCards=[];titles.textContent='';
@@ -173,8 +174,22 @@ function renderPage(page,focusId,query){
       var key=entry.title.toLowerCase().replace(/ё/g,'е');
       b.hidden=Boolean(filter&&key.indexOf(filter)<0);
       if(entry.poster&&Date.now()>=pauseUntil()&&'loading' in HTMLImageElement.prototype){
-        var img=document.createElement('img');img.className='film-poster';img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
-        img.onerror=function(){img.hidden=true;b.classList.remove('has-poster');};b.classList.add('has-poster');img.src=entry.poster;b.appendChild(img);
+        var img=document.createElement('img'), fallbackUsed=false;
+        img.className='film-poster';img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
+        // Never stretch tiny source thumbnails into a full-size poster.
+        img.onload=function(){
+          var small=img.naturalWidth<150||img.naturalHeight<200;
+          b.classList.toggle('low-res-poster',small);
+          if(small){img.style.width=img.naturalWidth+'px';img.style.height=img.naturalHeight+'px';}
+          else{img.style.width='';img.style.height='';}
+        };
+        img.onerror=function(){
+          if(!fallbackUsed&&entry.posterFallback&&Date.now()>=pauseUntil()&&!reviewRequired&&!localReviewPending()){
+            fallbackUsed=true;img.src=entry.posterFallback;return;
+          }
+          img.hidden=true;b.classList.remove('has-poster','low-res-poster');
+        };
+        b.classList.add('has-poster');img.src=entry.poster;b.appendChild(img);
       }
       var info=document.createElement('div');info.className='film-info';b.appendChild(info);
       var title=document.createElement('strong');title.textContent=entry.title;info.appendChild(title);
@@ -205,8 +220,8 @@ function submitSearch(){
   var term=search.value.trim();
   if(term.length<2){catalogSay('Введите минимум 2 символа.');search.focus();return;}
   requestPage('/catalog/search?q='+encodeURIComponent(term),function(next){
-    rememberPage(currentPage,null,search.value);
-    renderPage(next);
+    rememberPage(currentPage,null,term);
+    renderPage(next,null,term);
   });
 }
 globalSearch.onclick=submitSearch;
