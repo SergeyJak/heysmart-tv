@@ -72,3 +72,19 @@ test('media diagnostics classify direct formats and hide all signed URL values',
   assert.ok(formats.slice(3).every(x=>x.protocol==='unknown'&&!x.plainUrl));
   assert.doesNotMatch(JSON.stringify(formats),/secret|private|cdn\.example|token=/);
 });
+
+test('search uses advertised same-host endpoint and safely encodes one explicit query',async()=>{
+  const seen=[];
+  const probe=createCatalogProbe(device,async url=>{seen.push(new URL(url));return response(films);});
+  const entry={title:'Поиск',search_on:'Введите название',playlist_url:'http://fork.filmix.dev/fork/search?existing=1'};
+  const doc={channels:[entry]};
+  await probe.search(doc,'Леон & фильм');
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].searchParams.get('search'),'Леон & фильм');
+  assert.equal(seen[0].searchParams.get('box_mac'),device);
+  assert.equal(seen[0].searchParams.get('existing'),'1');
+  await assert.rejects(probe.search({channels:[{...entry,playlist_url:'https://example.com/fork/search'}]},'Test'));
+  await assert.rejects(probe.search({channels:[{...entry,parser:'unsafe'}]},'Test'),{status:404});
+  await assert.rejects(probe.search(doc,' '),{status:400});
+  assert.equal(seen.length,1);
+});
