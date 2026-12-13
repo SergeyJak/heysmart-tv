@@ -81,3 +81,7 @@ Live search returned relevant results for Интерстеллар and Теор�
 ## Live search
 
 The UI starts global search after 800 ms of idle input, with at least three characters. Intermediate terms are discarded; the last pending term may run after an in-flight request succeeds. Server-side cache and shared provider cooldown remain unchanged. No requests are initiated by restoring search history, and no search is retried automatically on failure. IME composition is respected. Real provider behavior under this lower-volume automatic search still needs user validation.
+
+## Default playback quality
+
+Selecting a film, episode or audio option that opens a pure quality list starts the highest recognized advertised resolution directly (4K / 2160p, FullHD (1080), 720p, 480p, 360p). Only that one opaque quality ID is requested. Mixed navigation/play pages remain explicit to avoid picking the wrong episode or audio track. The current quality button opens a sorted in-player menu, including the selected option, with remote arrow navigation and Back to dismiss. Explicit quality changes preserve the playback position. Returning from automatically started playback skips the intermediate quality page. No fallback or automatic retry after a failed stream, and no extra media probes. Actual high-resolution device compatibility still needs validation.
