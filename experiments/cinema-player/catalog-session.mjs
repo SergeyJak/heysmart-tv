@@ -32,6 +32,26 @@ export function posterUrl(value){
     return u.href;
   }catch{return '';}
 }
+// Prefer actual image descriptors supplied with the row, not guessed CDN paths.
+// A description image is considered only on the same origin as a valid thumbnail.
+export function posterDescriptors(row){
+  const thumbnail=posterUrl(row.logo_30x30);
+  const explicit=posterUrl(row.poster);
+  if(explicit)return {poster:explicit,...(thumbnail&&thumbnail!==explicit?{posterFallback:thumbnail}:{})};
+  if(thumbnail){
+    const html=String(row.description||'').slice(0,65536).replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/<(style|script|noscript|template|iframe|object|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,'');
+    for(const match of html.matchAll(/<img\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)){
+      const attrs=match[1];
+      for(const field of ['data-src','src']){
+        const attr=new RegExp('(?:^|\\s)'+field+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')','i').exec(attrs);
+        const candidate=posterUrl(attr?.[1]??attr?.[2]);
+        if(candidate&&candidate!==thumbnail&&new URL(candidate).origin===new URL(thumbnail).origin)return {poster:candidate,posterFallback:thumbnail};
+      }
+    }
+    return {poster:thumbnail};
+  }
+  return {};
+}
 // The parser accepts at most 500 rows per document. Home and Categories stay available for Back.
 const MAX_CARDS=4000, MAX_PAGES=64, MAX_SEARCHES=20;
 function childKind(doc,fallback){
@@ -88,7 +108,7 @@ export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=
       const playable=Boolean(quality(c));
       rows.push({row:c,kind,filmTitle:filmTitle||c.title,playable,owner:key});
       const item={id,title:clean(c.title),description:descriptionText(c.description,kind==='films'||kind==='browse'?320:180),action:playable?'play':'page'};
-      const poster=posterUrl(c.poster)||posterUrl(c.logo_30x30);if(poster)item.poster=poster;
+      Object.assign(item,posterDescriptors(c));
       items.push(item);
     }
     const result={pageId:randomBytes(16).toString('hex'),kind,title:clean(title),items};
@@ -131,7 +151,9 @@ export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=
     return operation(async()=>{
       rootDoc=rootDoc||await probe.home(sessionXml);
       const doc=await probe.search(rootDoc,term);
-      return page(key,doc,'browse','Поиск: '+term);
+      const result=page(key,doc,'browse','Поиск: '+term);
+      result.searchQuery=term;
+      return result;
     });
   }
   async function navigate(id){
