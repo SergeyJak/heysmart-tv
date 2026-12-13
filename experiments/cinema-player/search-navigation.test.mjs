@@ -146,3 +146,28 @@ test('selected rows still pass through portal and media URL validation',async t=
   assert.equal(api.requests.length,before);
   assert.equal(api.media.length,0);
 });
+
+test('only recognizable pure audio pages can be selected automatically, including search and episode details',async t=>{
+  const api=await openCatalog(t,name=>{
+    if(name==='search')return [page('Film','film'),page('Series','series'),page('Mixed','mixed')];
+    if(name==='film'||name==='episode')return [page('Дубляж [1080, Чистый звук]','dub'),page('Многоголосый [720]','multi')];
+    if(name==='series')return [page('Сезон 1','season')];
+    if(name==='season')return [page('Серия 1','episode')];
+    if(name==='mixed')return [page('Дубляж','dub'),page('Серия 2','episode')];
+    if(name==='dub'||name==='multi')return [stream(name)];
+    assert.fail(name);
+  });
+  const result=(await api.search('Film')).body;
+  const audio=(await api.navigate(result.items[0].id)).body;
+  assert.equal(audio.kind,'voices');assert.equal(audio.audioChoices,true);
+  assert.deepEqual(audio.items.map(i=>i.title),['Дубляж [1080, Чистый звук]','Многоголосый [720]']);
+  let series=(await api.navigate(result.items[1].id)).body;
+  assert.notEqual(series.audioChoices,true);
+  series=(await api.navigate(series.items[0].id)).body;
+  assert.notEqual(series.audioChoices,true);
+  series=(await api.navigate(series.items[0].id)).body;
+  assert.equal(series.audioChoices,true);
+  const mixed=(await api.navigate(result.items[2].id)).body;
+  assert.notEqual(mixed.audioChoices,true);
+  assert.equal(api.media.length,0);
+});
