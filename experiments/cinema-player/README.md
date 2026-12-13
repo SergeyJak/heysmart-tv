@@ -46,7 +46,7 @@ Only for a response independently confirmed **not** to be rate-limited, use `--c
 
 The request lock deliberately fails closed if a process crashes mid-request or the cooldown cannot be saved. Stop all lab and diagnostic processes and verify any provider deadline before recovering a stale lock; do not delete either cooldown file to resume traffic.
 
-Posters are shown only when the descriptor passes the conservative HTTPS image URL policy and the browser supports native lazy loading; otherwise text cards remain usable. Typing in the filter reuses the same cards rather than reassigning image URLs. Real poster URLs and nested series structure still need live validation. Search is local to the current loaded list; the provider search protocol has not been verified.
+Posters are shown only when the descriptor passes the conservative HTTPS image URL policy and the browser supports native lazy loading; otherwise text cards remain usable. Typing in the filter reuses the same cards rather than reassigning image URLs. Real poster URLs and nested series structure still need live validation. Typing filters the current list locally. The explicit “Искать в Filmix” action submits a single search to the advertised root search entry using the legacy FXML GET search parameter; this behavior is covered by synthetic tests and requires live verification. Search results are cached in memory (20 recent queries), not automatically refreshed. Full-size poster descriptors are preferred only when explicitly supplied and valid; otherwise the original thumbnail remains.
 
 ## Device binding
 
@@ -64,8 +64,12 @@ Provider reference: https://wiki.forkbrowser.top/wiki/FXML and https://filmix.gg
 
 The restricted flat XML parser rejects DTDs, external entities, unsupported nested markup and attributes. An opt-in repair handles literal ampersands in provider text. Portal requests are restricted to the known HTTPS origin and /fork/ path, reject redirects, and enforce time/size bounds. Navigation IDs are opaque and browser responses do not contain raw portal URLs or activation tokens. Selected playback URLs are delivered only to the private session.
 
-CI tests use synthetic documents and media fixtures, not the live provider. Before production integration: obtain provider confirmation, establish the reason for the recurring 429, validate real series/posters and binding, and verify playback/remote compatibility on Samsung, LG and Android TV. Global provider search, DRM, profile history and production deployment are explicitly out of scope for this experimental PR.
+CI tests use synthetic documents and media fixtures, not the live provider. Before production integration: obtain provider confirmation, establish the reason for the recurring 429, validate real series/posters and binding, and verify playback/remote compatibility on Samsung, LG and Android TV. Live search compatibility, DRM, profile history and production deployment are not yet validated.
 
 ## 12 Dec playback observation
 
 After the prior cooldown, the catalog and binding check succeeded, but the first browser MP4 GET returned 429 with Retry-After 3600 at 06:01:06 UTC. No seek or quality switch had been attempted. The previous normal-playback path sent a VPS HEAD before the browser GET. Whether the extra request contributes to the restriction is unconfirmed; the no-HEAD change must be tested only after the actual provider deadline and any other active limits have expired. Keep the same authorized session and network configuration. Do not retry on 429, rotate identities, or proxy media to circumvent a restriction.
+
+## 13 Dec playback observation
+
+After the no-HEAD change reached main, the user confirmed four consecutive film changes without HTTP 429. This is a positive observation, not proof of the underlying CDN rate-limit mechanism. Keep playback transport and existing cooldown behavior unchanged while developing catalog UI.

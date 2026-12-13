@@ -169,3 +169,28 @@ test('DNS-only preparation rejects nonpublic and unresolved hosts',async()=>{
   }
   await assert.rejects(prepareMediaUrl({channels:[{title:'720p',stream_url:'https://127.0.0.1/test.mp4'}]},'720p',async()=>assert.fail('must not resolve unsafe descriptor')),/Unsupported media descriptor/);
 });
+
+test('explicit search reuses root and cached results, preserves poster safety and never prepares video',async()=>{
+  let homes=0,searches=0;
+  const catalog=createFilmCatalogSession({
+    home:async()=>{homes++;return {channels:[]};},
+    search:async(_root,term)=>{searches++;assert.equal(term,'Леон');return {channels:[{
+      title:'Леон',playlist_url:'/fork/film',poster:'https://img.example.com/full.jpg',logo_30x30:'https://img.example.com/small.jpg'
+    }]};}
+  },'fixture',{prepareMedia:async()=>assert.fail('search must not load video')});
+  await assert.rejects(catalog.search(' '),{status:400});
+  const result=await catalog.search(' Леон ');
+  assert.equal(result.items[0].poster,'https://img.example.com/full.jpg');
+  assert.equal(await catalog.search('Леон'),result);
+  assert.equal(homes,1);assert.equal(searches,1);
+  catalog.replaceSession('updated');
+  await catalog.search('Леон');assert.equal(homes,2);assert.equal(searches,2);
+});
+test('direct quality list on film detail is playable without a redundant voice request',async()=>{
+  const {probe}=fixture();
+  probe.filmDetails=async()=>({channels:[{title:'720p',stream_url:'https://media.example/film.mp4'}]});
+  const catalog=createFilmCatalogSession(probe,'fixture',{prepareMedia:async(doc,title)=>mediaHttpsUrl(doc,title)});
+  const films=await catalog.home(),quality=await catalog.navigate(films.items[0].id);
+  assert.equal(quality.kind,'quality');
+  assert.equal((await catalog.play(quality.items[0].id)).title,'Film');
+});

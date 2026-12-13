@@ -32,9 +32,15 @@ export function posterUrl(value){
     return u.href;
   }catch{return '';}
 }
+// The parser accepts at most 500 rows per document. Home and Categories stay available for Back.
+const MAX_CARDS=4000, MAX_PAGES=64, MAX_SEARCHES=20;
+function childKind(doc,fallback){
+  if(!doc.channels.some(quality))return fallback;
+  return doc.channels.some(row=>row.title&&row.title!=='..'&&hasPage(row))?'browse':'quality';
+}
 export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=>{throw Error('Missing media preparation');},now=Date.now,initialBlockedUntil=0,persistCooldown=async()=>{}}={}){
   const entries=new Map(),pages=new Map();
-  let first=null,rootPage=null,rootDoc=null,filmsDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
+  let rootDoc=null,filmsDoc=null,busy=false,blockedUntil=Number.isSafeInteger(initialBlockedUntil)&&initialBlockedUntil>0?initialBlockedUntil:0;
   function blocked(){
     const remaining=Math.ceil((blockedUntil-now())/1000);
     if(remaining>0)throw Object.assign(new Error('Сервер ограничил запросы. Повторите позже.'),{status:429,retryAfter:remaining});
@@ -55,8 +61,21 @@ export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=
       throw error;
     }finally{busy=false;}
   }
-  function page(doc,kind,title,filmTitle){
-    const items=[];
+  function cached(key){
+    const result=pages.get(key);
+    if(result){
+      pages.delete(key);
+      pages.set(key,result);
+    }
+    return result;
+  }
+  function evict(key){
+    for(const item of pages.get(key).items)entries.delete(item.id);
+    pages.delete(key);
+  }
+  function page(key,doc,kind,title,filmTitle){
+    const items=[], rows=[];
+    if(doc.channels.length>500)throw Error('Too many FXML items');
     for(const c of doc.channels){
       if(kind==='sections'&&!(sections.has(c.title)&&hasPage(c)))continue;
       if(kind==='films'&&!(hasPage(c)&&c.logo_30x30))continue;
@@ -65,64 +84,91 @@ export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=
       if(kind==='quality'&&!quality(c))continue;
       if(c.title==='..')continue;
       if(!c.title)continue;
-      if(entries.size>=4000)throw new Error('Catalog session capacity reached; restart private session');
       const id=randomBytes(16).toString('hex');
       const playable=Boolean(quality(c));
-      entries.set(id,{doc,kind,title:c.title,filmTitle:filmTitle||c.title,playable});
+      rows.push({row:c,kind,filmTitle:filmTitle||c.title,playable,owner:key});
       const item={id,title:clean(c.title),description:descriptionText(c.description,kind==='films'||kind==='browse'?320:180),action:playable?'play':'page'};
-      const poster=posterUrl(c.logo_30x30);if(poster)item.poster=poster;
+      const poster=posterUrl(c.poster)||posterUrl(c.logo_30x30);if(poster)item.poster=poster;
       items.push(item);
     }
-    return {kind,title:clean(title),items};
+    const result={pageId:randomBytes(16).toString('hex'),kind,title:clean(title),items};
+    // Stage the complete page before changing either index. All eviction and insertion is synchronous.
+    if(key.startsWith('search:')){
+      const searches=[...pages.keys()].filter(k=>k.startsWith('search:'));
+      if(searches.length>=MAX_SEARCHES)evict(searches[0]);
+    }
+    for(const oldest of pages.keys()){
+      if(pages.size<MAX_PAGES&&entries.size+items.length<=MAX_CARDS)break;
+      if(oldest!=='home'&&oldest!=='sections')evict(oldest);
+    }
+    items.forEach((item,i)=>entries.set(item.id,rows[i]));
+    pages.set(key,result);
+    return result;
   }
   async function home(){
-    if(first)return first;
+    const existing=cached('home');
+    if(existing)return existing;
     return operation(async()=>{
       const root=rootDoc||await probe.home(sessionXml);rootDoc=root;
       filmsDoc=filmsDoc||await probe.category(root,'Фильмы');
-      first=page(filmsDoc,'films','Фильмы');
-      return first;
+      return page('home',filmsDoc,'films','Фильмы');
     });
   }
   async function categories(){
-    if(rootPage)return rootPage;
+    const existing=cached('sections');
+    if(existing)return existing;
     return operation(async()=>{
       rootDoc=rootDoc||await probe.home(sessionXml);
-      rootPage=page(rootDoc,'sections','Категории');
-      return rootPage;
+      return page('sections',rootDoc,'sections','Категории');
+    });
+  }
+  async function search(query){
+    if(typeof query!=='string'||query.trim().length<2||query.length>100||/[\u0000-\u001f\u007f]/.test(query))throw Object.assign(Error('Invalid search query'),{status:400});
+    const term=query.trim();
+    blocked();
+    const key='search:'+term, existing=cached(key);
+    if(existing)return existing;
+    return operation(async()=>{
+      rootDoc=rootDoc||await probe.home(sessionXml);
+      const doc=await probe.search(rootDoc,term);
+      return page(key,doc,'browse','Поиск: '+term);
     });
   }
   async function navigate(id){
-    if(pages.has(id))return pages.get(id);
     const entry=entries.get(id);
     if(!entry||entry.playable||entry.kind==='quality')throw Object.assign(new Error('Раздел не найден.'),{status:404});
+    cached(entry.owner);
+    const existing=cached(id);
+    if(existing)return existing;
     return operation(async()=>{
+      // Keep the private row behind the opaque card ID. The existing probe still validates its URL.
+      const selected={channels:[entry.row]}, name=entry.row.title;
       let doc,kind,title,filmTitle;
       if(entry.kind==='sections'){
-        doc=entry.title==='Фильмы'
-          ? (filmsDoc=filmsDoc||await probe.category(entry.doc,entry.title))
-          : await probe.category(entry.doc,entry.title);
-        kind='browse';title=entry.title;
+        doc=name==='Фильмы'
+          ? (filmsDoc=filmsDoc||await probe.category(selected,name))
+          : await probe.category(selected,name);
+        kind='browse';title=name;
       }else if(entry.kind==='films'){
-        doc=await probe.filmDetails(entry.doc,entry.title);kind='voices';title=entry.filmTitle;filmTitle=entry.filmTitle;
+        doc=await probe.filmDetails(selected,name);kind=childKind(doc,'voices');title=entry.filmTitle;filmTitle=entry.filmTitle;
       }else if(entry.kind==='voices'){
-        doc=await probe.playbackOptions(entry.doc,entry.title);kind='quality';title='Качество · '+entry.filmTitle;filmTitle=entry.filmTitle;
+        doc=await probe.playbackOptions(selected,name);kind=childKind(doc,'browse');title=(kind==='quality'?'Качество · ':'')+entry.filmTitle;filmTitle=entry.filmTitle;
       }else{
-        doc=await probe.category(entry.doc,entry.title);kind=doc.channels.some(quality)?'quality':'browse';title=entry.title;filmTitle=entry.title;
+        doc=await probe.category(selected,name);kind=childKind(doc,'browse');title=name;filmTitle=entry.filmTitle===name?name:entry.filmTitle+' · '+name;
       }
-      const p=page(doc,kind,title,filmTitle);
-      pages.set(id,p);
-      return p;
+      return page(id,doc,kind,title,filmTitle);
     });
   }
   async function play(id){
     const entry=entries.get(id);
     if(!entry||!entry.playable)throw Object.assign(new Error('Видео не найдено.'),{status:404});
+    cached(entry.owner);
     return operation(async()=>{
-      const url=await prepareMedia(entry.doc,entry.title);
-      return {id,title:clean(entry.filmTitle),description:clean(entry.title),sources:[{label:clean(entry.title),url:url.href}]};
+      const url=await prepareMedia({channels:[entry.row]},entry.row.title);
+      return {id,title:clean(entry.filmTitle),description:clean(entry.row.title),sources:[{label:clean(entry.row.title),url:url.href}]};
     });
   }
-  function replaceSession(xml){sessionXml=xml;first=null;rootPage=null;rootDoc=null;filmsDoc=null;entries.clear();pages.clear();}
-  return {home,categories,navigate,play,replaceSession,runExclusive:operation};
+  function replaceSession(xml){sessionXml=xml;rootDoc=null;filmsDoc=null;entries.clear();pages.clear();}
+  function retainedPageIds(){return [...pages.values()].map(result=>result.pageId);}
+  return {home,categories,search,navigate,play,replaceSession,retainedPageIds,runExclusive:operation};
 }

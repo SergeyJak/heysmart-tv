@@ -67,7 +67,17 @@ export function createCatalogProbe(deviceId,fetcher=fetch,run=fn=>fn()){
     if(matches.length!==1)throw new Error('Unique playback option not found');
     return get(matches[0].playlist_url);
   }
-  return {home,category,filmDetails,playbackOptions};
+  async function search(doc,query){
+    if(typeof query!=='string'||query.trim().length<2||query.length>100||/[\u0000-\u001f\u007f]/.test(query))throw Object.assign(Error('Invalid search query'),{status:400});
+    const matches=doc.channels.filter(c=>c.title==='Поиск'&&c.search_on&&c.playlist_url&&!c.stream_url&&!['parser','mb_parser','parse','script','js','local','cors','headers','cookie'].some(k=>Object.hasOwn(c,k)));
+    if(matches.length!==1)throw Object.assign(Error('Search unavailable'),{status:404});
+    const url=new URL(portalPageUrl(matches[0].playlist_url,deviceId));
+    // Legacy FXML search contract: use the advertised endpoint and one GET search parameter.
+    // No guessed endpoints, parser execution, alternate hosts or request overrides.
+    url.searchParams.set('search',query.trim());
+    return get(url.href);
+  }
+  return {home,category,filmDetails,playbackOptions,search};
 }
 export function describeCatalog(doc){
   const fields=Object.create(null);let pages=0,streams=0;
