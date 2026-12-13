@@ -53,7 +53,7 @@ try{
   const retainedPageIds=()=>expireSearch?['home']:['home','results','voices','qualities'];
   const catalog={
     retainedPageIds,
-    search:async term=>{searchCalls.push(term);return {pageId:'results',kind:'browse',title:'Поиск: '+term,items:[{id:filmId,title:'Тестовый фильм',action:'page'}]};},
+    search:async term=>{searchCalls.push(term);return {pageId:'results',kind:'browse',title:'Поиск: '+term,searchQuery:term,items:[{id:filmId,title:'Тестовый фильм',action:'page',poster:'https://img.example.test/full.jpg',posterFallback:'https://img.example.test/thumb.jpg'}]};},
     home:async()=>({pageId:'home',kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
     navigate:async id=>{calls.push(id);if(expireSearch)throw Object.assign(Error('stale'),{status:404});return id===filmId?{pageId:'voices',kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{pageId:'qualities',kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
     play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
@@ -61,6 +61,8 @@ try{
   const privateServer=createPlayerLab({preview:{key,catalog}});
   privateServer.listen(0,'127.0.0.1');await once(privateServer,'listening');
   try{
+    await page.route('https://img.example.test/full.jpg',route=>route.fulfill({status:404,body:''}));
+    await page.route('https://img.example.test/thumb.jpg',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="96"><rect width="64" height="96" fill="navy"/></svg>'}));
     await page.goto('http://127.0.0.1:'+privateServer.address().port+'/open/'+key);
     await page.locator('#titles button').first().waitFor();
     assert.equal(await page.locator('#titles button').count(),2);
@@ -94,6 +96,15 @@ try{
     await page.getByRole('heading',{name:'Поиск: Леон'}).waitFor();
     assert.deepEqual(searchCalls,['Леон']);
     assert.equal(await page.locator('#titles button:visible').count(),1);
+    assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
+    await page.locator('#titles .low-res-poster').waitFor();
+    assert.equal(await page.locator('#titles img').evaluate(img=>img.naturalWidth),64);
+    assert.ok(await page.locator('#titles img').evaluate(img=>img.getBoundingClientRect().width<=64));
+    await page.locator('input[type=search]').fill('несуществующее');
+    assert.equal(await page.locator('#titles button:visible').count(),0);
+    await page.locator('input[type=search]').fill('Леон');
+    assert.equal(await page.locator('#titles button:visible').count(),1);
+    assert.deepEqual(searchCalls,['Леон']);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
     assert.equal(await page.locator('#titles button:visible').count(),0);
