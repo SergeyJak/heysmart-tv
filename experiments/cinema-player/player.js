@@ -4,8 +4,32 @@ var el=function(id){return document.getElementById(id);};
 var video=el('video'), playback=el('playback'), catalog=el('catalog'), status=el('status');
 var item=null, source=0, selected=null, generation=0, timer=null, returnTime=0;
 var catalogMode=false, privateMode=document.body.getAttribute('data-private')==='true', mediaFailed=false, overlayTimer=null, activeQualityId=null, qualityBusy=false, qualityChoices=[];
-var overlay=el('overlay');
-function revealControls(){overlay.classList.remove('controls-hidden');if(overlayTimer!==null)clearTimeout(overlayTimer);overlayTimer=null;if(item&&!video.paused&&!mediaFailed){overlayTimer=setTimeout(function(){if(item&&!video.paused&&!mediaFailed&&!qualityBusy)overlay.classList.add('controls-hidden');},5000);}}
+var overlay=el('overlay'), qualityMenu=document.createElement('div');
+qualityMenu.id='quality-menu';qualityMenu.hidden=true;qualityMenu.setAttribute('role','group');qualityMenu.setAttribute('aria-label','Выбор качества');
+overlay.insertBefore(qualityMenu,el('buttons').nextSibling);
+var autoQualityPage=null;
+function qualityRank(label){
+  var key=String(label||'').trim().toLowerCase();
+  if(key==='4k'||key==='4k uhd'||key==='2160p')return 2160;
+  if(key==='fullhd (1080)')return 1080;
+  if(key==='720p'||key==='480p'||key==='360p')return parseInt(key,10);
+  return 0;
+}
+function rankedQualities(page){return page.items.filter(function(c){return c.action==='play';}).sort(function(a,b){return qualityRank(b.title)-qualityRank(a.title);});}
+function hideQualityMenu(focus){qualityMenu.hidden=true;qualityMenu.textContent='';el('source').setAttribute('aria-expanded','false');if(focus)el('source').focus();}
+function showQualityMenu(){
+  if(!qualityMenu.hidden){hideQualityMenu(true);revealControls();return;}
+  clearOverlay();qualityMenu.textContent='';qualityMenu.hidden=false;el('source').setAttribute('aria-expanded','true');
+  var active=null;
+  qualityChoices.forEach(function(choice){
+    var b=document.createElement('button');b.textContent=choice.title;b.setAttribute('aria-pressed',String(choice.id===activeQualityId));
+    if(choice.id===activeQualityId)active=b;
+    b.onclick=function(){hideQualityMenu(true);if(choice.id!==activeQualityId||mediaFailed&&failureKind==='decode')switchQuality(choice);else revealControls();};
+    qualityMenu.appendChild(b);
+  });
+  (active||qualityMenu.firstChild).focus();
+}
+function revealControls(){overlay.classList.remove('controls-hidden');if(overlayTimer!==null)clearTimeout(overlayTimer);overlayTimer=null;if(item&&!video.paused&&!mediaFailed&&qualityMenu.hidden){overlayTimer=setTimeout(function(){if(item&&!video.paused&&!mediaFailed&&!qualityBusy&&qualityMenu.hidden)overlay.classList.add('controls-hidden');},5000);}}
 function clearOverlay(){if(overlayTimer!==null)clearTimeout(overlayTimer);overlayTimer=null;overlay.classList.remove('controls-hidden');}
 var buttons=['backward','toggle','forward','source','retry','back'].map(el);
 function say(message){status.textContent=message;}
@@ -54,7 +78,7 @@ function rememberPause(seconds){
 function pauseNotice(){var left=Math.max(1,Math.ceil((pauseUntil()-Date.now())/1000));return 'Запросы приостановлены: осталось '+(left<60?left+' сек.':Math.ceil(left/60)+' мин.');}
 function haltPrivatePlayback(){
   if(!item||mediaFailed)return;
-  mediaFailed=true;failureKind='blocked';failurePosition=returnTime||video.currentTime||0;stop();
+  hideQualityMenu(false);mediaFailed=true;failureKind='blocked';failurePosition=returnTime||video.currentTime||0;stop();
   el('retry').disabled=true;el('toggle').disabled=true;el('source').disabled=true;
   clearOverlay();
 }
@@ -99,8 +123,8 @@ function seek(delta){
   manualMedia(function(){try{video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+delta));}catch(e){}});
 }
 function toggle(){if(video.paused)manualMedia(play);else video.pause();}
-function close(){item=null;qualityBusy=false;qualityChoices=[];activeQualityId=null;clearOverlay();stop();returnTime=0;playback.hidden=true;catalog.hidden=false;if(selected)selected.focus();}
-function open(entry,button){mediaFailed=false;failureKind=null;failurePosition=0;el('retry').disabled=false;el('toggle').disabled=false;el('source').disabled=false;activeQualityId=entry.id;qualityChoices=catalogMode&&currentPage?currentPage.items.filter(function(c){return c.action==='play';}):[];el('source').hidden=entry.sources.length<2&&qualityChoices.length<2;item=entry;clearOverlay();selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
+function close(){var skip=autoQualityPage&&currentPage===autoQualityPage;autoQualityPage=null;hideQualityMenu(false);item=null;qualityBusy=false;qualityChoices=[];activeQualityId=null;clearOverlay();stop();returnTime=0;playback.hidden=true;catalog.hidden=false;if(skip&&(history.length||retained(homePage)&&currentPage!==homePage)){restoreLocalPage();return;}if(selected)selected.focus();}
+function open(entry,button){mediaFailed=false;failureKind=null;failurePosition=0;el('retry').disabled=false;el('toggle').disabled=false;el('source').disabled=false;activeQualityId=entry.id;qualityChoices=catalogMode&&currentPage?rankedQualities(currentPage):[];hideQualityMenu(false);el('source').hidden=entry.sources.length<2&&qualityChoices.length<2;item=entry;clearOverlay();selected=button;catalog.hidden=true;playback.hidden=false;el('title').textContent=entry.title;el('toggle').focus();start(0,0);}
 video.addEventListener('loadedmetadata',function(){if(item&&returnTime&&isFinite(video.duration)){try{video.currentTime=Math.min(returnTime,Math.max(0,video.duration-.25));}catch(e){}returnTime=0;}progress();});
 video.addEventListener('timeupdate',progress);
 video.addEventListener('playing',function(){if(item&&!(privateMode&&mediaFailed)){mediaFailed=false;el('retry').disabled=false;el('toggle').disabled=false;stopTimer();say('Воспроизводится');el('toggle').textContent='Пауза';el('source').disabled=false;revealControls();}});
@@ -108,9 +132,35 @@ video.addEventListener('pause',function(){el('toggle').textContent='Играть
 video.addEventListener('waiting',function(){if(item){clearOverlay();say('Буферизация…');}});
 video.addEventListener('ended',function(){if(item){clearOverlay();say('Видео завершено.');}});
 video.addEventListener('error',function(){if(item&&video.getAttribute('src')){stopTimer();var code=video.error?video.error.code:0;mediaFailure('Ошибка видео: '+(code||'?')+'.',nativeFailureKind());}});
-el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){manualMedia(function(){start(source,returnTime||video.currentTime);});};el('source').onclick=function(){if(!item||mediaFailed&&failureKind!=='decode'||qualityBusy)return;if(catalogMode&&qualityChoices.length>1){var index=qualityChoices.findIndex(function(c){return c.id===activeQualityId;});var next=qualityChoices[(index+1)%qualityChoices.length],previousItem=item,requestGeneration=generation,position=mediaFailed?failurePosition:returnTime||video.currentTime;qualityBusy=true;el('source').disabled=true;clearOverlay();say('Проверяем '+next.title+'…');requestPage('/catalog/play/'+next.id,function(newItem){qualityBusy=false;el('source').disabled=false;if(item!==previousItem||generation!==requestGeneration)return;position=returnTime||video.currentTime||position;activeQualityId=next.id;item=newItem;start(0,position);},function(message){qualityBusy=false;el('source').disabled=mediaFailed;if(item===previousItem&&generation===requestGeneration){say(message);clearOverlay();}});return;}manualMedia(function(){start((source+1)%item.sources.length,mediaFailed?failurePosition:returnTime||video.currentTime);},mediaFailed&&failureKind==='decode');};el('back').onclick=close;
+el('toggle').onclick=toggle;el('backward').onclick=function(){seek(-10);};el('forward').onclick=function(){seek(10);};el('retry').onclick=function(){manualMedia(function(){start(source,returnTime||video.currentTime);});};function switchQuality(next){
+  if(!item||mediaFailed&&failureKind!=='decode'||qualityBusy)return;
+  var previousItem=item,requestGeneration=generation,position=mediaFailed?failurePosition:returnTime||video.currentTime;
+  qualityBusy=true;el('source').disabled=true;clearOverlay();say('Подключаем '+next.title+'…');
+  requestPage('/catalog/play/'+next.id,function(newItem){
+    if(item!==previousItem||generation!==requestGeneration)return;
+    qualityBusy=false;el('source').disabled=false;
+    position=returnTime||video.currentTime||position;activeQualityId=next.id;item=newItem;start(0,position);
+  },function(message){
+    if(item!==previousItem||generation!==requestGeneration)return;
+    qualityBusy=false;el('source').disabled=mediaFailed&&failureKind!=='decode';say(message);clearOverlay();
+  });
+}
+el('source').onclick=function(){
+  if(!item||mediaFailed&&failureKind!=='decode'||qualityBusy)return;
+  if(catalogMode&&qualityChoices.length>1){showQualityMenu();return;}
+  manualMedia(function(){start((source+1)%item.sources.length,mediaFailed?failurePosition:returnTime||video.currentTime);},mediaFailed&&failureKind==='decode');
+};el('back').onclick=close;
 playback.addEventListener('mousemove',revealControls);video.addEventListener('click',revealControls);overlay.addEventListener('focusin',revealControls);
-document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;if(item&&overlay.classList.contains('controls-hidden')&&(k==='Enter'||k==='ArrowDown'||k==='ArrowUp'||k==='ArrowLeft'||k==='ArrowRight'||[13,37,38,39,40].indexOf(c)>=0)){e.preventDefault();revealControls();el('toggle').focus();return;}if(item)revealControls();if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
+document.addEventListener('keydown',function(e){var k=e.key,c=e.keyCode;
+  if(item&&!qualityMenu.hidden){
+    if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();hideQualityMenu(true);revealControls();return;}
+    if(k==='Enter'||c===13){e.preventDefault();if(!e.repeat&&qualityMenu.contains(document.activeElement))document.activeElement.click();return;}
+    if(k==='ArrowLeft'||k==='ArrowRight'||k==='ArrowUp'||k==='ArrowDown'||[37,38,39,40].indexOf(c)>=0){
+      e.preventDefault();var choices=Array.prototype.slice.call(qualityMenu.children),at=choices.indexOf(document.activeElement),step=k==='ArrowLeft'||k==='ArrowUp'||c===37||c===38?-1:1;
+      choices[(Math.max(0,at)+step+choices.length)%choices.length].focus();return;
+    }
+  }
+  if(item&&overlay.classList.contains('controls-hidden')&&(k==='Enter'||k==='ArrowDown'||k==='ArrowUp'||k==='ArrowLeft'||k==='ArrowRight'||[13,37,38,39,40].indexOf(c)>=0)){e.preventDefault();revealControls();el('toggle').focus();return;}if(item)revealControls();if((k==='Enter'||c===13)&&document.activeElement&&document.activeElement.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)document.activeElement.click();return;}if(!item)return;if(k==='Escape'||k==='Backspace'||k==='BrowserBack'||k==='GoBack'||c===461||c===10009){e.preventDefault();close();return;}if(k==='ArrowLeft'||k==='ArrowRight'||c===37||c===39){e.preventDefault();var active=buttons.filter(function(b){return !b.hidden&&!b.disabled;});var pos=active.indexOf(document.activeElement);active[(Math.max(0,pos)+(k==='ArrowLeft'||c===37?-1:1)+active.length)%active.length].focus();}else if(k==='MediaPlayPause'||c===179||c===10252){e.preventDefault();toggle();}else if(k==='MediaFastForward'||c===417){e.preventDefault();seek(10);}else if(k==='MediaRewind'||c===412){e.preventDefault();seek(-10);}});
 var currentPage=null,history=[],busy=false,blockedUntil=0, renderedPage=null, renderedCards=[];
 var search=document.createElement('input'), backPage=document.createElement('button'), categoriesButton=document.createElement('button'), heading=catalog.querySelector('section h2');
 categoriesButton.textContent='Категории';categoriesButton.hidden=true;categoriesButton.className='category-launch';
@@ -208,8 +258,21 @@ function renderPage(page,focusId,query){
       b.onclick=function(){
         afterActiveSearch(function(){
           if(currentPage!==page)return;
-          if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Выберите качество');open(videoItem,b);});
-          else requestPage('/catalog/page/'+entry.id,function(next){rememberPage(page,entry.id,search.value);renderPage(next);});
+          if(entry.action==='play')requestPage('/catalog/play/'+entry.id,function(videoItem){catalogSay('Воспроизведение');open(videoItem,b);});
+          else requestPage('/catalog/page/'+entry.id,function(next){
+            rememberPage(page,entry.id,search.value);renderPage(next);
+            // Only a pure quality list reached by a deliberate selection may autoplay.
+            // Mixed pages may contain distinct episodes or audio choices, so keep them visible.
+            if(next.kind!=='quality'||!next.items.length||!next.items.every(function(c){return c.action==='play';}))return;
+            var best=rankedQualities(next)[0];
+            if(!best||!qualityRank(best.title))return;
+            var bestButton=renderedCards.filter(function(c){return c.id===best.id;})[0];
+            requestPage('/catalog/play/'+best.id,function(videoItem){
+              if(currentPage!==next)return;
+              autoQualityPage=next;
+              catalogSay('Воспроизведение');open(videoItem,bestButton?bestButton.button:b);
+            });
+          });
         });
       };
       renderedCards.push({button:b,key:key,id:entry.id});titles.appendChild(b);
