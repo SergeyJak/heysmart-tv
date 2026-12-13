@@ -53,7 +53,7 @@ try{
   const retainedPageIds=()=>expireSearch?['home']:['home','results','voices','qualities'];
   const catalog={
     retainedPageIds,
-    search:async term=>{searchCalls.push(term);return {pageId:'results',kind:'browse',title:'Поиск: '+term,searchQuery:term,items:[{id:filmId,title:'Тестовый фильм',action:'page',poster:'https://img.example.test/full.jpg',posterFallback:'https://img.example.test/thumb.jpg'}]};},
+    search:async term=>{searchCalls.push(term);return {pageId:'results',kind:'browse',title:'Поиск: '+term,searchQuery:term,items:[{id:filmId,title:'Тестовый фильм',action:'page',poster:'https://img.example.test/'+(term==='Остров'?'limited.jpg':'small.jpg'),posterFallback:'https://img.example.test/thumb.jpg'}]};},
     home:async()=>({pageId:'home',kind:'films',title:'Фильмы',items:[{id:filmId,title:'Тестовый фильм',description:'Описание',action:'page'},{id:'4'.repeat(32),title:'Другой фильм',action:'page'}]}),
     navigate:async id=>{calls.push(id);if(expireSearch)throw Object.assign(Error('stale'),{status:404});return id===filmId?{pageId:'voices',kind:'voices',title:'Тестовый фильм',items:[{id:voiceId,title:'Озвучка',action:'page'}]}:{pageId:'qualities',kind:'quality',title:'Качество',items:[{id:qualityId,title:'720p',action:'play'},{id:secondQualityId,title:'480p',action:'play'}]};},
     play:async id=>{calls.push(id);return {id,title:'Тестовый фильм',sources:[{label:id===qualityId?'720p':'480p',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'}]};}
@@ -61,8 +61,10 @@ try{
   const privateServer=createPlayerLab({preview:{key,catalog}});
   privateServer.listen(0,'127.0.0.1');await once(privateServer,'listening');
   try{
-    await page.route('https://img.example.test/full.jpg',route=>route.fulfill({status:404,body:''}));
-    await page.route('https://img.example.test/thumb.jpg',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="96"><rect width="64" height="96" fill="navy"/></svg>'}));
+    let fallbackImages=0;
+    await page.route('https://img.example.test/limited.jpg',route=>route.fulfill({status:429,headers:{'retry-after':'3600'},body:''}));
+    await page.route('https://img.example.test/thumb.jpg',route=>{fallbackImages++;return route.abort();});
+    await page.route('https://img.example.test/small.jpg',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="96"><rect width="64" height="96" fill="navy"/></svg>'}));
     await page.goto('http://127.0.0.1:'+privateServer.address().port+'/open/'+key);
     await page.locator('#titles button').first().waitFor();
     assert.equal(await page.locator('#titles button').count(),2);
@@ -119,7 +121,38 @@ try{
     assert.equal(await page.locator('input[type=search]').inputValue(),'Леон');
     assert.deepEqual(localRequests,['/catalog/page/'+filmId]);
     assert.match(await page.locator('#catalog-status').textContent(),/Карточка больше недоступна/);
-    console.log('Cinema catalog: explicit search, local filtering, voice/quality navigation, direct playback and return focus OK');
+    const searchBox=page.locator('input[type=search]');
+    const providerSearch=page.getByRole('button',{name:'Искать в Filmix',exact:true});
+    const limitedPoster=page.waitForResponse(res=>res.url()==='https://img.example.test/limited.jpg');
+    await searchBox.fill('Остров');
+    await providerSearch.click();
+    assert.equal((await limitedPoster).status(),429);
+    await page.locator('#titles img[hidden]').waitFor({state:'attached'});
+    assert.equal(fallbackImages,0,'an opaque image error must not trigger a second request');
+    await page.keyboard.press('Escape');
+    await page.evaluate(()=>{
+      const previousOpen=XMLHttpRequest.prototype.open;
+      window.slowSearchCompleted=false;
+      XMLHttpRequest.prototype.open=function(method,url){
+        if(new URL(url,location.href).searchParams.get('q')==='Медленный')
+          this.addEventListener('loadend',()=>{window.slowSearchCompleted=true;},{once:true});
+        return previousOpen.apply(this,arguments);
+      };
+    });
+    let letSearchFinish;
+    const searchGate=new Promise(resolve=>{letSearchFinish=resolve;});
+    await page.route(url=>url.pathname==='/catalog/search',async route=>{
+      if(new URL(route.request().url()).searchParams.get('q')==='Медленный')await searchGate;
+      return route.continue();
+    });
+    await searchBox.fill('Медленный');
+    await providerSearch.click();
+    await searchBox.fill('Дюна');
+    letSearchFinish();
+    await page.waitForFunction(()=>window.slowSearchCompleted);
+    assert.equal(await searchBox.inputValue(),'Дюна','a late response must preserve newer input');
+    assert.equal(await page.getByRole('heading',{name:'Фильмы',exact:true}).count(),1);
+    console.log('Cinema catalog: explicit search, no poster retry, late-response protection and return focus OK');
   }finally{await new Promise(resolve=>privateServer.close(resolve));}
   // The actual media request never escapes Chromium: the fixture supplies the 429 locally.
   for(const mode of ['catalog','preview']){

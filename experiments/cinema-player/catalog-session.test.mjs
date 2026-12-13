@@ -195,11 +195,11 @@ test('direct quality list on film detail is playable without a redundant voice r
   assert.equal((await catalog.play(quality.items[0].id)).title,'Film');
 });
 
-test('posters prefer provider-supplied full images and retain a safe thumbnail fallback',()=>{
+test('posters select one safe provider-supplied image before sending the card',()=>{
   const thumb='https://img.example.com/small.jpg',full='https://img.example.com/full.jpg';
-  assert.deepEqual(posterDescriptors({logo_30x30:thumb,poster:full}),{poster:full,posterFallback:thumb});
-  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:'<img src="'+full+'">'}),{poster:full,posterFallback:thumb});
-  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:"<img src='"+thumb+"' data-src='"+full+"'>"}),{poster:full,posterFallback:thumb});
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,poster:full}),{poster:full});
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:'<img src="'+full+'">'}),{poster:full});
+  assert.deepEqual(posterDescriptors({logo_30x30:thumb,description:"<img src='"+thumb+"' data-src='"+full+"'>"}),{poster:full});
   for(const description of ['<img src="https://other.example.com/full.jpg">','<img src="https://img.example.com/full.jpg?token=secret">','<script><img src="'+full+'"></script>','<!--<img src="'+full+'">-->','<img x-src="'+full+'">']){
     assert.deepEqual(posterDescriptors({logo_30x30:thumb,description}),{poster:thumb});
   }

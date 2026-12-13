@@ -37,7 +37,7 @@ export function posterUrl(value){
 export function posterDescriptors(row){
   const thumbnail=posterUrl(row.logo_30x30);
   const explicit=posterUrl(row.poster);
-  if(explicit)return {poster:explicit,...(thumbnail&&thumbnail!==explicit?{posterFallback:thumbnail}:{})};
+  if(explicit)return {poster:explicit};
   if(thumbnail){
     const html=String(row.description||'').slice(0,65536).replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/<(style|script|noscript|template|iframe|object|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,'');
     for(const match of html.matchAll(/<img\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)){
@@ -45,7 +45,7 @@ export function posterDescriptors(row){
       for(const field of ['data-src','src']){
         const attr=new RegExp('(?:^|\\s)'+field+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')','i').exec(attrs);
         const candidate=posterUrl(attr?.[1]??attr?.[2]);
-        if(candidate&&candidate!==thumbnail&&new URL(candidate).origin===new URL(thumbnail).origin)return {poster:candidate,posterFallback:thumbnail};
+        if(candidate&&candidate!==thumbnail&&new URL(candidate).origin===new URL(thumbnail).origin)return {poster:candidate};
       }
     }
     return {poster:thumbnail};
