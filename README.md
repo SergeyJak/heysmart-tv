@@ -37,13 +37,13 @@ python3 tools/epg_index.py /path/to/cabinet.xml.gz /path/to/private/epg-index.js
 Add an optional `epgIndex` absolute path to the corresponding profile object in profiles.json. Give each distinct playlist its own index file. Rebuild the index periodically (e.g. every 30 minutes) from that cabinet's XMLTV file. The index retains up to 100 current or upcoming programmes per channel within a six-hour window, including optional descriptions and channel icons. Rebuild existing indexes to display these fields. Channel numbers use tvg-chno when supplied or the original category position otherwise; recent sorting does not change them. The launcher matches the M3U tvg-id to the XMLTV channel ID and displays “Нет данных EPG” when the current programme is missing or expired.
 
 ## Guide navigation and search (0.5.0)
-The channel list reserves the left six grid units, with a focus-driven EPG preview on the right. Current programme titles, end time and live progress use XMLTV timestamps in Europe/Riga. Preview shows up to five upcoming/current entries as of catalog load. Re-enter Television to refresh programme data after a show ends. Search is a top-level tile using the official MSX input plugin (Russian/English keyboards, authenticated paged results). Favorite is available from channel options (Menu, yellow shortcut on supported remotes). Native video actions and session files are unchanged.
+The channel list reserves the left six grid units, with a focus-driven EPG preview on the right. Current programme titles, end time and live progress use XMLTV timestamps in Europe/Riga. Preview shows up to five upcoming/current entries as of catalog load. The legacy native catalog refreshes on re-entry. The web TV updates programme details and progress automatically, using the loaded schedule and refreshing it every five minutes while visible. Search is a top-level tile using the official MSX input plugin (Russian/English keyboards, authenticated paged results). Favorite is available from channel options (Menu, yellow shortcut on supported remotes). Native video actions and session files are unchanged.
 
 For existing gateway playlists with a same-host HTTPS XMLTV link in the M3U header, run on VPS as the service user:
 ```sh
 python3 tools/refresh_profile_epg.py ~/.config/heysmart-tv/profiles.json --profile Sergey --configure
 ```
-This writes a private index and configures its path, without printing subscription URLs or restarting either service. Reopen IPTV to see the updated EPG. For periodic refresh, run the same command without --configure every 30 minutes. If the header lacks a matching URL, use the local XMLTV procedure above. Do not copy EPG between cabinets. Rebuild failures preserve the old index.
+This writes a private index and configures its path, without printing subscription URLs or restarting either service. The web TV picks up the updated EPG on its next background refresh (within five minutes while visible); the native catalog needs to be reopened. For periodic refresh, run the same command without --configure every 30 minutes. If the header lacks a matching URL, use the local XMLTV procedure above. Do not copy EPG between cabinets. Rebuild failures preserve the old index.
 
 For a batch refresh, omit `--profile`. Periodic runs skip profiles without an index. If an individual feed fails, the command processes the remaining profiles and returns a nonzero exit status.
 
@@ -146,3 +146,6 @@ fields. Arrow keys move the focus; OK opens the film card, and Back returns
 to the same tile. Verify MSX focus/Back on physical TVs before rollout.
 After changing configuration or deploying, restart only `heysmart-tv.service`
 when convenient. Do not restart IPTV, Caddy, or change Filmix configuration.
+
+### Web TV resume after standby
+If the TV browser hides the player and later becomes visible, or restores a cached player page, return to the channel list with the last played channel selected and release the old media source. On TV browsers that only report focus, a long focus loss with no video progress also returns to the list. A brief focus loss or ordinary playback failure does not change the normal playback controls.

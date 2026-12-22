@@ -277,11 +277,20 @@ const categoryId = group => hashId([group]);
 
 function webChannel(c,extras,now) {
   const p=currentProgram(extras.guide,c.tvgId,now);
-  const format=p=>({title:p.title,time:clock.format(p.start)+' – '+clock.format(p.stop)});
-  const future=c.tvgId && Object.hasOwn(extras.guide,c.tvgId) && Array.isArray(extras.guide[c.tvgId]) ? extras.guide[c.tvgId].filter(p=>validProgramme(p)&&p.start>now).sort((a,b)=>a.start-b.start).slice(0,5).map(format) : [];
+  const format=p=>({title:p.title,time:clock.format(p.start)+' – '+clock.format(p.stop),
+    start:p.start,stop:p.stop,description:safeDescription(p.description)});
+  const future=new Map();
+  if(c.tvgId && Object.hasOwn(extras.guide,c.tvgId) && Array.isArray(extras.guide[c.tvgId])){
+    for(const entry of extras.guide[c.tvgId].filter(p=>validProgramme(p)&&p.start>now).sort((a,b)=>a.start-b.start)){
+      const key=JSON.stringify([entry.start,entry.stop,entry.title]);
+      if(future.has(key)){
+        if(!future.get(key).description && safeDescription(entry.description))future.set(key,format(entry));
+      }else if(future.size<5)future.set(key,format(entry));
+    }
+  }
   return {id:channelId(c),name:c.name,number:c.number,logo:channelLogo(c,extras.guide),
-    favorite:extras.state.favorites.includes(channelId(c)),
-    programme:p?{...format(p),description:safeDescription(p.description),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:future};
+    favorite:extras.state.favorites.includes(channelId(c)),guideUpdatedAt:now,
+    programme:p?{...format(p),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:[...future.values()]};
 }
 
 function channelPlayback(channel, base) {
@@ -696,7 +705,7 @@ export function createServer(env = process.env, {cinemaFetch} = {}) {
         const categories=[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}));
         const byId=new Map(categories.flatMap(group=>group.channels.map(c=>[c.id,c])));
         const favorites=extras.state.favorites.map(id=>byId.get(id)).filter(Boolean);
-        return send(200,{recent:extras.state.recent,groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
+        return send(200,{guideUpdatedAt:now,recent:extras.state.recent,groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);

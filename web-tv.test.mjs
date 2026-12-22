@@ -263,3 +263,30 @@ test('channel sort modes are independent, preserve IDs/numbers and do not mutate
   assert.deepEqual(list.map(x=>x.number),[1,2,37,51]);
   assert.deepEqual(ids(sortWebChannels([{id:'x',number:1},{id:'y',number:1},{id:'z'}],'number',[])),['x','y','z']);
 });
+
+test('web EPG snapshot supplies timestamps and future synopses for local programme transitions',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'web-epg-'));
+  const playlist=join(dir,'a.m3u'), index=join(dir,'epg.json'), profiles=join(dir,'profiles.json');
+  const now=Date.now();
+  await writeFile(playlist,'#EXTINF:-1 tvg-id="cinema" group-title="Kino",Film\nhttps://example.test/film.m3u8');
+  await writeFile(index,JSON.stringify({cinema:[
+    {title:'Old',start:now-60000,stop:now+60000,description:'Old synopsis'},
+    {title:'New',start:now+60000,stop:now+180000},
+    {title:'New',start:now+60000,stop:now+180000,description:'New synopsis'},
+    {title:'Later',start:now+180000,stop:now+240000,description:'Later synopsis'}]}));
+  await writeFile(profiles,JSON.stringify([{name:'A',code:'111111111111',playlist,epgIndex:index}]));
+  const server=createServer({PUBLIC_BASE_URL:'https://example.test',TV_PROFILES_FILE:profiles});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const login=await fetch(base+'/msx/access',{method:'POST',body:JSON.stringify({code:'111111111111'})});
+  const headers={Cookie:login.headers.get('set-cookie').split(';')[0]};
+  const data=await(await fetch(base+'/msx/web-tv/catalog',{headers})).json();
+  const c=data.groups[1].channels[0];
+  assert.equal(c.programme.start,now-60000);
+  assert.equal(c.programme.stop,now+60000);
+  assert.deepEqual(c.next.map(p=>[p.title,p.start,p.stop,p.description]),[
+    ['New',now+60000,now+180000,'New synopsis'],['Later',now+180000,now+240000,'Later synopsis']]);
+  const info=await(await fetch(base+'/msx/web-tv/info/'+c.id,{headers})).json();
+  assert.deepEqual(info.next,c.next);
+});
