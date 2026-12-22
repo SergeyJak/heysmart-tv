@@ -42,6 +42,7 @@ async function stubMedia(page, failFirst=false) {
     };
     proto.play=function(){
       this.testActiveSrc=this.src;
+      this.testPlayCalls=(this.testPlayCalls||0)+1;
       if(++attempts===1&&failFirst)return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
       this.testMediaPlaying=true;
       this.dispatchEvent(new Event('play'));
@@ -131,7 +132,7 @@ async function checkPlaybackRecovery() {
     });
     await page.goto(base+'/msx/web-tv');
     await openPlayer();
-    const retry=page.getByRole('button',{name:'Повторить',exact:true});
+    const retry=page.locator('#play-retry');
     const video=page.locator('#video');
     const activeSource=()=>video.evaluate(el=>el.testActiveSrc);
     await retry.waitFor();
@@ -256,6 +257,7 @@ async function checkPlaybackLiveEpg() {
     await stubMedia(page);
     const start=Date.UTC(2026,11,22,12,0);
     await page.clock.install({time:new Date(start)});
+    await page.clock.pauseAt(new Date(start+1000));
     const channel=catalog.groups[1].channels[0];
     channel.programme={title:'Old',time:'12:00',start:start-60000,stop:start+10000,description:'Old',progress:0};
     channel.next=[{title:'New',time:'12:01',start:start+10000,stop:start+60000,description:'New'}];
@@ -267,7 +269,7 @@ async function checkPlaybackLiveEpg() {
     const video=page.locator('#video');
     await page.keyboard.press('ArrowDown');
     await page.locator('#info-programme').getByText('Old',{exact:true}).waitFor();
-    await page.clock.fastForward(15000);
+    await page.clock.runFor(15000);
     await page.locator('#info-programme').getByText('New',{exact:true}).waitFor();
     assert.equal(await page.locator('#info-description').textContent(),'New');
     assert.equal(await video.evaluate(el=>el.testActiveSrc),base+'/sample.m3u8');
@@ -365,7 +367,95 @@ async function checkPendingPlayOnHide() {
   });
 }
 
+async function checkAutomaticRetry() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    let playRequests=0;
+    await page.route('**/msx/web-tv/play/*',r=>{playRequests++;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now()+1000));
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const retry=page.locator('#play-retry'), video=page.locator('#video');
+    const plays=()=>video.evaluate(el=>el.testPlayCalls);
+    const fail=()=>video.evaluate(el=>{
+      Object.defineProperty(el,'error',{configurable:true,value:{code:2}});
+      el.dispatchEvent(new Event('error'));
+    });
+    await video.evaluate(el=>{
+      el.dispatchEvent(new Event('playing'));
+      el.currentTime=1;el.dispatchEvent(new Event('timeupdate'));
+    });
+    await page.clock.runFor(12000);
+    assert.equal(await retry.innerText(),'Повторить (3)');
+    await page.clock.runFor(1000);
+    assert.equal(await retry.innerText(),'Повторить (2)');
+    await page.clock.runFor(1000);
+    assert.equal(await retry.innerText(),'Повторить (1)');
+    await page.clock.runFor(999);
+    assert.equal(await plays(),1);
+    await page.clock.runFor(1);
+    assert.equal(await plays(),2);
+    assert.equal(await retry.isVisible(),false);
+    assert.equal(await video.evaluate(el=>el.testActiveSrc),base+'/sample.m3u8');
+    assert.equal(playRequests,1,'retry uses existing stream URL, no second play API request');
+
+    await fail();assert.equal(await retry.innerText(),'Повторить (3)');
+    await page.clock.runFor(1000);
+    await page.keyboard.press('Enter');
+    assert.equal(await plays(),3);
+    await page.clock.runFor(3000);
+    assert.equal(await plays(),3,'manual retry cancels the previous auto deadline');
+
+    // Three consecutive retries without progress are bounded.
+    for(let i=0;i<3;i++){await fail();await page.clock.runFor(3000);}
+    assert.equal(await plays(),6);
+    await fail();assert.equal(await retry.innerText(),'Повторить');
+    await page.clock.runFor(10000);assert.equal(await plays(),6);
+    await page.keyboard.press('Enter');assert.equal(await plays(),7);
+
+    await fail();assert.equal(await retry.innerText(),'Повторить (3)');
+    await page.keyboard.press('Escape');
+    await page.clock.runFor(3000);
+    assert.equal(await plays(),7);
+    assert.equal(await page.locator('#browser').isVisible(),true);
+
+    await page.keyboard.press('Enter');await page.locator('#player').waitFor({state:'visible'});
+    await fail();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.clock.runFor(5000);
+    assert.equal(await plays(),8,'hidden TV must not retry');
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.locator('#browser').isVisible(),true);
+    assert.equal(await video.evaluate(el=>el.src),'');
+
+    await page.keyboard.press('Enter');await page.locator('#player').waitFor({state:'visible'});
+    await fail();assert.equal(await plays(),9);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await page.clock.runFor(5000);
+    assert.equal(await plays(),9,'focus-only standby must not restart player in background');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    assert.equal(await retry.innerText(),'Повторить (3)');
+    await page.clock.runFor(3000);assert.equal(await plays(),10);
+
+    await fail();
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await page.clock.runFor(16000);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    assert.equal(await plays(),10);
+    assert.equal(await page.locator('#browser').isVisible(),true,'long focus-only resume returns to list');
+  });
+}
+
 try {
+  await checkAutomaticRetry();
   await checkPendingPlayOnHide();
   await checkTvResume();
   await checkLiveEpg();

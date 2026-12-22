@@ -453,16 +453,37 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     video.removeAttribute('src');
     video.load();
   }
-  function failPlayback(attempt,message) {
+  function clearRetryCountdown(attempt) {
+    if(attempt){clearTimeout(attempt.retryTimer);attempt.retryTimer=0;}
+  }
+  function scheduleRetry(attempt) {
+    var deadline=performance.now()+3000;
+    function tick(){
+      if(stream!==attempt||!attempt.failed||mode!=='player'||document.hidden||blurredPlayer)return;
+      var remaining=deadline-performance.now();
+      if(remaining<=0){startPlayback(attempt.url,attempt.autoRetries+1);return;}
+      var seconds=Math.ceil(remaining/1000);
+      $('play-retry').textContent='Повторить ('+seconds+')';
+      attempt.retryTimer=setTimeout(tick,remaining-(seconds-1)*1000);
+    }
+    tick();
+  }
+  function failPlayback(attempt,message,manualOnly) {
     if(!attempt||stream!==attempt||attempt.failed)return;
     clearTimeout(attempt.timer);
     attempt.failed=true;
     releaseVideo();
     closeInfo();
-    $('play-retry').hidden=false;
-    status(message);
+    var retry=$('play-retry');
+    retry.textContent='Повторить';
+    retry.hidden=false;
+    // Retry a recoverable failure automatically, but avoid endless immediate reconnects.
+    attempt.autoRetryEligible=!manualOnly&&attempt.autoRetries<3;
+    var canRetry=attempt.autoRetryEligible&&!document.hidden&&!blurredPlayer;
+    status(canRetry?message.replace(' Нажмите «Повторить».',''):message);
     showPlayerBar();
-    $('play-retry').focus();
+    retry.focus();
+    if(canRetry)scheduleRetry(attempt);
   }
   function watchPlayback() {
     var attempt=stream;
@@ -473,16 +494,17 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       failPlayback(attempt,'Поток не отвечает. Нажмите «Повторить».');
     },attempt.advanced?12000:startupTimeoutMs);
   }
-  function startPlayback(url) {
-    if(stream)clearTimeout(stream.timer);
-    var attempt={url:url,time:0,playing:false,advanced:false,failed:false,timer:0,lastProgressAt:Date.now()};
-    stream=attempt;
-    $('play-retry').hidden=true;
+  function startPlayback(url,autoRetries) {
+    if(stream){clearTimeout(stream.timer);clearRetryCountdown(stream);}
+    var attempt={url:url,time:0,playing:false,advanced:false,failed:false,timer:0,retryTimer:0,autoRetries:autoRetries||0,lastProgressAt:Date.now()};
+    stream=attempt;blurredPlayer=null;
+    $('play-retry').hidden=true;$('play-retry').textContent='Повторить';
     status('Подключение к эфиру…');
     showPlayerBar();
     function playFailed(error) {
-      failPlayback(attempt,error&&error.name==='NotAllowedError'
-        ? 'Для запуска нажмите «Повторить».': 'Не удалось воспроизвести эфир. Нажмите «Повторить».');
+      var needsGesture=error&&error.name==='NotAllowedError';
+      failPlayback(attempt,needsGesture
+        ? 'Для запуска нажмите «Повторить».': 'Не удалось воспроизвести эфир. Нажмите «Повторить».',needsGesture);
     }
     try {
       video.src=url;
@@ -493,10 +515,10 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function retryPlayback() {
     // Keep play() in the OK or pointer event to preserve user activation.
-    if(stream&&stream.failed)startPlayback(stream.url);
+    if(stream&&stream.failed&&!document.hidden)startPlayback(stream.url);
   }
   function stopPlayback() {
-    if(stream)clearTimeout(stream.timer);
+    if(stream){clearTimeout(stream.timer);clearRetryCountdown(stream);}
     stream=null;
     releaseVideo();
   }
@@ -566,6 +588,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     if(!stream||stream.failed||!stream.playing||video.paused||video.currentTime===stream.time)return;
     stream.time=video.currentTime;
     stream.lastProgressAt=Date.now();
+    stream.autoRetries=0;
     if(!stream.advanced)status('');
     stream.advanced=true;
     watchPlayback();
@@ -643,22 +666,30 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   document.addEventListener('keyup',function(e){var key=e.key,code=e.keyCode||e.which;var dir=(key==='ArrowUp'||code===38)?-1:(key==='ArrowDown'||code===40)?1:0;if(dir===held)stopHold();});
   window.addEventListener('blur',function(){
     stopHold();
-    if(mode==='player')blurredPlayer={stream:stream,time:Date.now(),paused:!!(stream&&stream.advanced&&!stream.failed&&video.paused)};
+    if(mode==='player'){
+      blurredPlayer={stream:stream,time:Date.now(),paused:!!(stream&&stream.advanced&&!stream.failed&&video.paused)};
+      clearRetryCountdown(stream);
+      if(stream&&stream.failed)$('play-retry').textContent='Повторить';
+    }
     else if(mode==='channels'){playSerial++;status('');}
   });
   window.addEventListener('focus',function(){
     var suspended=blurredPlayer;blurredPlayer=null;
     // Some TV browsers report only focus after sleep. Do not exit if playback progressed.
-    if(mode==='player'&&suspended&&suspended.stream===stream&&Date.now()-suspended.time>=15000
-      &&stream&&!suspended.paused&&(stream.failed||Date.now()-stream.lastProgressAt>=10000))returnToChannels();
+    if(mode!=='player'||!suspended||suspended.stream!==stream||!stream)return;
+    if(Date.now()-suspended.time>=15000&&!suspended.paused&&(stream.failed||Date.now()-stream.lastProgressAt>=10000)){
+      returnToChannels();return;
+    }
+    if(stream.failed&&stream.autoRetryEligible&&!document.hidden)scheduleRetry(stream);
   });
+  window.addEventListener('pagehide',function(){clearRetryCountdown(stream);});
   window.addEventListener('pageshow',function(event){
     if(event.persisted&&mode==='player')returnToChannels();
     guideTick();
   });
   document.addEventListener('visibilitychange',function(){
     if(document.hidden){
-      stopHold();hiddenPlayer=mode==='player';
+      stopHold();hiddenPlayer=mode==='player';clearRetryCountdown(stream);
       if(mode==='channels'){playSerial++;status('');}
     }
     else{
@@ -679,7 +710,7 @@ export function webTvClientScript(startupTimeoutSeconds=60) {
 
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+','+(seconds*1000)+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0902"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0904"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0902"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0905"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
