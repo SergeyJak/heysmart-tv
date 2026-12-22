@@ -149,3 +149,6 @@ when convenient. Do not restart IPTV, Caddy, or change Filmix configuration.
 
 ### Web TV resume after standby
 If the TV browser hides the player and later becomes visible, or restores a cached player page, return to the channel list with the last played channel selected and release the old media source. On TV browsers that only report focus, a long focus loss with no video progress also returns to the list. A brief focus loss or ordinary playback failure does not change the normal playback controls.
+
+### Automatic web TV recovery
+A recoverable player failure shows “Повторить (3)” and restarts the same stream automatically after a three-second countdown. OK retries immediately; returning to the channel list or hiding the app cancels the countdown. Three consecutive automatic retries without real playback progress are allowed; afterwards or if the browser requires a user gesture, manual retry stays available. Every successful playback-progress event resets the retry budget. No extra play API call or gateway configuration change.
