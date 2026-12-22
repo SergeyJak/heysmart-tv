@@ -289,7 +289,7 @@ function webChannel(c,extras,now) {
     }
   }
   return {id:channelId(c),name:c.name,number:c.number,logo:channelLogo(c,extras.guide),
-    favorite:extras.state.favorites.includes(channelId(c)),guideUpdatedAt:now,
+    favorite:extras.state.favorites.includes(channelId(c)),guideUpdatedAt:now,guideAvailable:extras.guideAvailable,
     programme:p?{...format(p),progress:Math.max(0,Math.min(1,(now-p.start)/(p.stop-p.start)))}:null,next:[...future.values()]};
 }
 
@@ -553,11 +553,15 @@ export function createServer(env = process.env, {cinemaFetch} = {}) {
     return channels.map(c => withPlaybackDevice(c, profile.playbackDevice));
   };
   const loadExtras = async (profile, channels) => {
-    let guide = {};
+    let guide = {}, guideAvailable=true;
     if (typeof profile.epgIndex === 'string') {
-      try { guide = JSON.parse(await readFile(profile.epgIndex,'utf8')) || {}; } catch { /* missing guide must not block TV */ }
+      try {
+        const data=JSON.parse(await readFile(profile.epgIndex,'utf8'));
+        if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('Invalid EPG index');
+        guide=data;
+      } catch { guideAvailable=false; /* Missing guide must not block TV. */ }
     }
-    return {state:readState(profile, channels),guide};
+    return {state:readState(profile, channels),guide,guideAvailable};
   };
   const loadCatalog = async (profile, channels) => {
     return catalog(channels,String(profile.name || 'Семья'),base.origin,true,await loadExtras(profile, channels));
@@ -705,7 +709,7 @@ export function createServer(env = process.env, {cinemaFetch} = {}) {
         const categories=[...groups].sort(([a],[b])=>groupRank(a)-groupRank(b)||a.localeCompare(b,'ru')).map(([name,channels])=>({name,channels,art:'/msx/art/category-'+Math.min(7,groupRank(name))+'.svg?v=2'}));
         const byId=new Map(categories.flatMap(group=>group.channels.map(c=>[c.id,c])));
         const favorites=extras.state.favorites.map(id=>byId.get(id)).filter(Boolean);
-        return send(200,{guideUpdatedAt:now,recent:extras.state.recent,groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
+        return send(200,{guideUpdatedAt:now,guideAvailable:extras.guideAvailable,recent:extras.state.recent,groups:[{id:'favorites',name:'Избранное',channels:favorites,art:'/msx/art/category-7.svg?v=2'},...categories]},{'Access-Control-Allow-Origin':base.origin});
       }
       if (path === '/msx/search/ui/key' && req.method === 'POST') {
         const profile=await getSession(req);

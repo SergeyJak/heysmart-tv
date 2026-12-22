@@ -202,17 +202,22 @@ async function checkLiveEpg() {
       Date.now=()=>realNow()+offset;
       window.advanceGuideClock=ms=>{offset+=ms;};
     },start);
-    let count=0, failed=false;
+    let count=0, failed=false, releaseDelayed;
+    const delayed=new Promise(resolve=>{releaseDelayed=resolve;});
     const channel=catalog.groups[1].channels[0];
     const p=(title,from,to,description)=>({title,time:title+' time',start:start+from,stop:start+to,description,progress:0});
     channel.programme=p('Old show',-60000,60000,'Old description');
-    channel.next=[p('New show',60000,240000,'New description'),p('Later',240000,600000,'Later description')];
+    channel.next=[p('New show',60000,240000,'New description'),p('Later',240000,1200000,'Later description')];
+    catalog.guideUpdatedAt=start;channel.guideUpdatedAt=start;
     catalog.groups[1].channels.unshift({id:'2'.repeat(32),number:0,name:'Another channel',programme:null,next:[]});
-    await page.route('**/msx/web-tv/catalog',r=>{
+    await page.route('**/msx/web-tv/catalog',async r=>{
       count++;
       if(count===1)return r.fulfill({json:catalog});
       if(count===2){failed=true;return r.fulfill({status:503,json:{error:'Unavailable'}});}
-      return r.fulfill({json:{groups:[catalog.groups[0],{...catalog.groups[1],channels:[{...channel,programme:p('Corrected',240000,1200000,'Updated description'),next:[]}]}]}});
+      if(count===3)return r.fulfill({json:{guideAvailable:false,groups:[catalog.groups[0],{...catalog.groups[1],channels:[{...channel,guideAvailable:false,programme:null,next:[]}]}]}});
+      await delayed;
+      // This snapshot was generated before the clock advanced during the request.
+      return r.fulfill({json:{guideUpdatedAt:start+935000,groups:[catalog.groups[0],{...catalog.groups[1],channels:[{...channel,guideUpdatedAt:start+935000,programme:p('Outdated snapshot',900000,950000,'Old'),next:[p('Corrected',950000,1800000,'Updated description')]}]}]}});
     });
     await page.goto(base+'/msx/web-tv');
     await page.locator('#list .name').filter({hasText:/^Cinema$/}).click();
@@ -233,10 +238,16 @@ async function checkLiveEpg() {
     const recovered=page.waitForResponse(r=>r.url().endsWith('/msx/web-tv/catalog')&&r.status()===200);
     await page.evaluate(()=>window.advanceGuideClock(310000));
     await (await recovered).finished();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#guide .programme-title').innerText(),'Later','index read failure must preserve cached schedule');
+    const nextRefresh=page.waitForRequest(r=>r.url().endsWith('/msx/web-tv/catalog'));
+    await page.evaluate(()=>window.advanceGuideClock(310000));
+    await nextRefresh;
+    await page.evaluate(()=>window.advanceGuideClock(60000));releaseDelayed();
     await page.locator('#guide .programme-title').getByText('Corrected',{exact:true}).waitFor();
     assert.equal(await page.locator('#guide .description').innerText(),'Updated description');
     assert.equal(await page.locator('#counter').innerText(),'2 / 2');
-    assert.equal(count,3);
+    assert.equal(count,4);
   });
 }
 
@@ -303,8 +314,22 @@ async function checkTvResume() {
     await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'));});
     assert.equal(await page.locator('#player').isVisible(),true,'brief blur must not interrupt playback');
     await page.clock.install();
-    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await page.locator('#video').evaluate(video=>{
+      video.dispatchEvent(new Event('playing'));
+      video.currentTime=1;video.dispatchEvent(new Event('timeupdate'));video.pause();
+      window.dispatchEvent(new Event('blur'));
+    });
     await page.clock.fastForward(16000);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    assert.equal(await page.locator('#player').isVisible(),true,'intentionally paused video stays paused on focus-only resume');
+    await page.locator('#video').evaluate(video=>{
+      video.play();window.dispatchEvent(new Event('blur'));
+    });
+    await page.clock.fastForward(9000);
+    await page.locator('#video').evaluate(video=>{
+      video.currentTime=2;video.dispatchEvent(new Event('timeupdate'));
+    });
+    await page.clock.fastForward(11000);
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.locator('#browser').waitFor({state:'visible'});
     assert.equal(await active.innerText(),'Test Channel');
@@ -312,7 +337,36 @@ async function checkTvResume() {
   });
 }
 
+async function checkPendingPlayOnHide() {
+  await compatibilityPage(async(page,catalog)=>{
+    await stubMedia(page);
+    let release;
+    const pending=new Promise(resolve=>{release=resolve;});
+    await page.route('**/msx/web-tv/play/*',async r=>{await pending;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await page.locator('#list .name').filter({hasText:/^Cinema$/}).click();
+    const requested=page.waitForRequest(r=>r.url().includes('/msx/web-tv/play/'));
+    await page.keyboard.press('Enter');await requested;
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const responded=page.waitForResponse(r=>r.url().includes('/msx/web-tv/play/'));
+    release();await (await responded).finished();
+    await page.waitForTimeout(100);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.locator('#browser').isVisible(),true);
+    assert.equal(await page.locator('#video').evaluate(el=>el.src),'');
+    assert.equal(await page.locator('#status').textContent(),'');
+  });
+}
+
 try {
+  await checkPendingPlayOnHide();
   await checkTvResume();
   await checkLiveEpg();
   await checkPlaybackLiveEpg();

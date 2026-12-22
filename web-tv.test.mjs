@@ -289,4 +289,14 @@ test('web EPG snapshot supplies timestamps and future synopses for local program
     ['New',now+60000,now+180000,'New synopsis'],['Later',now+180000,now+240000,'Later synopsis']]);
   const info=await(await fetch(base+'/msx/web-tv/info/'+c.id,{headers})).json();
   assert.deepEqual(info.next,c.next);
+  assert.equal(info.guideAvailable,true);
+  await writeFile(index,'{unfinished');
+  const failed=await(await fetch(base+'/msx/web-tv/info/'+c.id,{headers})).json();
+  assert.equal(failed.guideAvailable,false);
+  const failedCatalog=await(await fetch(base+'/msx/web-tv/catalog',{headers})).json();
+  assert.equal(failedCatalog.guideAvailable,false);
+  await writeFile(index,'{}');
+  const empty=await(await fetch(base+'/msx/web-tv/info/'+c.id,{headers})).json();
+  assert.equal(empty.guideAvailable,true);
+  assert.equal(empty.programme,null);
 });
