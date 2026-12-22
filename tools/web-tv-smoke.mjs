@@ -191,7 +191,185 @@ async function checkPlaybackRecovery() {
   });
 }
 
+async function checkLiveEpg() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    const start=Date.UTC(2026,11,22,12,0);
+    page.setDefaultTimeout(9000);
+    // Keep browser timers and XHR on real time; move only the client's wall clock.
+    await page.addInitScript(start=>{
+      const realNow=Date.now.bind(Date);
+      let offset=start-realNow();
+      Date.now=()=>realNow()+offset;
+      window.advanceGuideClock=ms=>{offset+=ms;};
+    },start);
+    let count=0, failed=false, releaseDelayed;
+    const delayed=new Promise(resolve=>{releaseDelayed=resolve;});
+    const channel=catalog.groups[1].channels[0];
+    const p=(title,from,to,description)=>({title,time:title+' time',start:start+from,stop:start+to,description,progress:0});
+    channel.programme=p('Old show',-60000,60000,'Old description');
+    channel.next=[p('New show',60000,240000,'New description'),p('Later',240000,1200000,'Later description')];
+    catalog.guideUpdatedAt=start;channel.guideUpdatedAt=start;
+    catalog.groups[1].channels.unshift({id:'2'.repeat(32),number:0,name:'Another channel',programme:null,next:[]});
+    await page.route('**/msx/web-tv/catalog',async r=>{
+      count++;
+      if(count===1)return r.fulfill({json:catalog});
+      if(count===2){failed=true;return r.fulfill({status:503,json:{error:'Unavailable'}});}
+      if(count===3)return r.fulfill({json:{guideAvailable:false,groups:[catalog.groups[0],{...catalog.groups[1],channels:[{...channel,guideAvailable:false,programme:null,next:[]}]}]}});
+      await delayed;
+      // This snapshot was generated before the clock advanced during the request.
+      return r.fulfill({json:{guideUpdatedAt:start+935000,groups:[catalog.groups[0],{...catalog.groups[1],channels:[{...channel,guideUpdatedAt:start+935000,programme:p('Outdated snapshot',900000,950000,'Old'),next:[p('Corrected',950000,1800000,'Updated description')]}]}]}});
+    });
+    await page.goto(base+'/msx/web-tv');
+    await page.locator('#list .name').filter({hasText:/^Cinema$/}).click();
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#guide .programme-title').getByText('Old show',{exact:true}).waitFor();
+    await page.evaluate(()=>window.advanceGuideClock(65000));
+    await page.locator('#guide .programme-title').getByText('New show',{exact:true}).waitFor();
+    assert.equal(await page.locator('#guide .description').innerText(),'New description');
+    assert.equal(await page.locator('#list .channel.active .sub').innerText(),'New show');
+    assert.equal(await page.locator('#guide .upcoming').count(),1);
+    assert.equal(count,1,'local programme boundary must not make a network request');
+    const refresh=page.waitForResponse(r=>r.url().endsWith('/msx/web-tv/catalog'));
+    await page.evaluate(()=>window.advanceGuideClock(250000));
+    await (await refresh).finished();
+    await page.waitForTimeout(100);
+    assert.equal(failed,true,'background refresh should have run');
+    assert.equal(await page.locator('#guide .programme-title').innerText(),'Later');
+    const recovered=page.waitForResponse(r=>r.url().endsWith('/msx/web-tv/catalog')&&r.status()===200);
+    await page.evaluate(()=>window.advanceGuideClock(310000));
+    await (await recovered).finished();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#guide .programme-title').innerText(),'Later','index read failure must preserve cached schedule');
+    const nextRefresh=page.waitForRequest(r=>r.url().endsWith('/msx/web-tv/catalog'));
+    await page.evaluate(()=>window.advanceGuideClock(310000));
+    await nextRefresh;
+    await page.evaluate(()=>window.advanceGuideClock(60000));releaseDelayed();
+    await page.locator('#guide .programme-title').getByText('Corrected',{exact:true}).waitFor();
+    assert.equal(await page.locator('#guide .description').innerText(),'Updated description');
+    assert.equal(await page.locator('#counter').innerText(),'2 / 2');
+    assert.equal(count,4);
+  });
+}
+
+async function checkPlaybackLiveEpg() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    const start=Date.UTC(2026,11,22,12,0);
+    await page.clock.install({time:new Date(start)});
+    const channel=catalog.groups[1].channels[0];
+    channel.programme={title:'Old',time:'12:00',start:start-60000,stop:start+10000,description:'Old',progress:0};
+    channel.next=[{title:'New',time:'12:01',start:start+10000,stop:start+60000,description:'New'}];
+    let plays=0;
+    await page.route('**/msx/web-tv/play/*',r=>{plays++;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const video=page.locator('#video');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#info-programme').getByText('Old',{exact:true}).waitFor();
+    await page.clock.fastForward(15000);
+    await page.locator('#info-programme').getByText('New',{exact:true}).waitFor();
+    assert.equal(await page.locator('#info-description').textContent(),'New');
+    assert.equal(await video.evaluate(el=>el.testActiveSrc),base+'/sample.m3u8');
+    assert.equal(plays,1);
+    assert.equal(await page.locator('#player-info').isVisible(),true);
+    await page.keyboard.press('Escape');
+    await page.locator('#player-info').waitFor({state:'hidden'});
+    await page.keyboard.press('Enter');
+    await page.locator('#browser').waitFor({state:'visible'});
+    await page.locator('#guide .programme-title').getByText('New',{exact:true}).waitFor();
+  });
+}
+
+async function checkTvResume() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    let plays=0;
+    await page.route('**/msx/web-tv/play/*',r=>{plays++;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const active=page.locator('#list .channel.active .name');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#player-info').waitFor({state:'visible'});
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.locator('#browser').waitFor({state:'visible'});
+    assert.equal(await active.innerText(),'Test Channel');
+    assert.equal(await page.locator('#video').evaluate(el=>el.src),'');
+    assert.equal(await page.locator('#player-info').isVisible(),false);
+    assert.equal(plays,1);
+    await page.keyboard.press('Enter');
+    await page.locator('#player').waitFor({state:'visible'});
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.locator('#browser').waitFor({state:'visible'});
+    assert.equal(await active.innerText(),'Test Channel');
+    assert.equal(plays,2);
+    await page.keyboard.press('Enter');
+    await page.locator('#player').waitFor({state:'visible'});
+    await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'));});
+    assert.equal(await page.locator('#player').isVisible(),true,'brief blur must not interrupt playback');
+    await page.clock.install();
+    await page.locator('#video').evaluate(video=>{
+      video.dispatchEvent(new Event('playing'));
+      video.currentTime=1;video.dispatchEvent(new Event('timeupdate'));video.pause();
+      window.dispatchEvent(new Event('blur'));
+    });
+    await page.clock.fastForward(16000);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    assert.equal(await page.locator('#player').isVisible(),true,'intentionally paused video stays paused on focus-only resume');
+    await page.locator('#video').evaluate(video=>{
+      video.play();window.dispatchEvent(new Event('blur'));
+    });
+    await page.clock.fastForward(9000);
+    await page.locator('#video').evaluate(video=>{
+      video.currentTime=2;video.dispatchEvent(new Event('timeupdate'));
+    });
+    await page.clock.fastForward(11000);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await page.locator('#browser').waitFor({state:'visible'});
+    assert.equal(await active.innerText(),'Test Channel');
+    assert.equal(plays,3);
+  });
+}
+
+async function checkPendingPlayOnHide() {
+  await compatibilityPage(async(page,catalog)=>{
+    await stubMedia(page);
+    let release;
+    const pending=new Promise(resolve=>{release=resolve;});
+    await page.route('**/msx/web-tv/play/*',async r=>{await pending;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await page.locator('#list .name').filter({hasText:/^Cinema$/}).click();
+    const requested=page.waitForRequest(r=>r.url().includes('/msx/web-tv/play/'));
+    await page.keyboard.press('Enter');await requested;
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const responded=page.waitForResponse(r=>r.url().includes('/msx/web-tv/play/'));
+    release();await (await responded).finished();
+    await page.waitForTimeout(100);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.locator('#browser').isVisible(),true);
+    assert.equal(await page.locator('#video').evaluate(el=>el.src),'');
+    assert.equal(await page.locator('#status').textContent(),'');
+  });
+}
+
 try {
+  await checkPendingPlayOnHide();
+  await checkTvResume();
+  await checkLiveEpg();
+  await checkPlaybackLiveEpg();
   await checkLegacyWebApi();
   await checkHistoryBack();
   // The player suspends its watchdog on hidden pages. Keep this page in the foreground.
