@@ -54,7 +54,17 @@ export function posterDescriptors(row){
 }
 // The parser accepts at most 500 rows per document. Home and Categories stay available for Back.
 const MAX_CARDS=4000, MAX_PAGES=64, MAX_SEARCHES=20;
+// Only explicitly recognizable audio labels qualify for skipping a navigation level.
+// The generic "voices" fallback also covers unclassified film detail pages, including seasons.
+function isAudioRow(row){
+  return hasPage(row)&&/^(?:дубляж|дублированн(?:ый|ая|ое)|озвучка|многоголос(?:ый|ая|ое)|двухголос(?:ый|ая|ое)|одноголос(?:ый|ая|ое)|закадров(?:ый|ая|ое)|профессиональн(?:ый|ая|ое)|любительск(?:ий|ая|ое)|оригинал(?:ьная дорожка)?|авторск(?:ий|ая|ое))(?=$|[\s\[(:·-])/iu.test(String(row.title||'').trim());
+}
+function audioPage(doc){
+  const rows=doc.channels.filter(row=>row.title!=='..');
+  return rows.length>0&&rows.every(isAudioRow);
+}
 function childKind(doc,fallback){
+  if(audioPage(doc))return 'voices';
   if(!doc.channels.some(quality))return fallback;
   return doc.channels.some(row=>row.title&&row.title!=='..'&&hasPage(row))?'browse':'quality';
 }
@@ -112,6 +122,7 @@ export function createFilmCatalogSession(probe,sessionXml,{prepareMedia=async()=
       items.push(item);
     }
     const result={pageId:randomBytes(16).toString('hex'),kind,title:clean(title),items};
+    if(kind==='voices'&&audioPage(doc))result.audioChoices=true;
     // Stage the complete page before changing either index. All eviction and insertion is synchronous.
     if(key.startsWith('search:')){
       const searches=[...pages.keys()].filter(k=>k.startsWith('search:'));
