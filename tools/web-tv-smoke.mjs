@@ -279,7 +279,7 @@ async function checkPlaybackLiveEpg() {
     await page.locator('#player-info').waitFor({state:'hidden'});
     await page.keyboard.press('Enter');
     await page.locator('#browser.player-overlay').waitFor({state:'visible'});
-    await page.locator('#list .channel.active .sub').getByText('New',{exact:true}).waitFor();
+    await page.locator('#list .channel.active .timeline .current').getByText('New',{exact:true}).waitFor();
     assert.equal(await page.locator('#player').isVisible(),true);
     assert.equal(plays,1);
     await page.keyboard.press('Escape');
@@ -463,11 +463,15 @@ async function checkLiveChannelOverlay() {
   await compatibilityPage(async(page,catalog,openPlayer)=>{
     await stubMedia(page);
     const first=catalog.groups[1].channels[0];
-    first.programme={title:'First programme',progress:.5,time:'09:00 – 10:00'};
+    first.programme={title:'First programme',description:'DO NOT SHOW DESCRIPTION',progress:.5,time:'09:00 – 10:00'};
+    first.next=[1,2,3,4].map(n=>({title:'Next film '+n,time:n+':00',description:'DO NOT SHOW UPCOMING DESCRIPTION'}));
     const second={id:'2'.repeat(32),number:2,name:'Second Channel',
-      programme:{title:'Second programme',progress:.25,time:'09:00 – 10:00'},next:[]};
+      programme:{title:'Second programme',progress:.25,time:'09:00 – 10:00'},next:[
+        {title:'Second next',time:'10:00',description:'DO NOT SHOW UPCOMING DESCRIPTION'}]};
     catalog.groups[1].channels.push(second);
-    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    let catalogRequests=0,infoRequests=0;
+    await page.route('**/msx/web-tv/catalog',r=>{catalogRequests++;return r.fulfill({json:catalog});});
+    await page.route('**/msx/web-tv/info/*',r=>{infoRequests++;return r.fulfill({json:first});});
     let release,hold=false;
     const requests=[];
     await page.route('**/msx/web-tv/play/*',async r=>{
@@ -489,7 +493,18 @@ async function checkLiveChannelOverlay() {
       assert.deepEqual(await state(),before,'opening overlay must not pause, load, or restart');
       assert.deepEqual(requests,[first.id]);
       assert.equal(await active.locator('.name').innerText(),'Test Channel');
-      assert.equal(await active.locator('.sub').innerText(),'First programme');
+      const timeline=active.locator('.timeline');
+      await timeline.waitFor({state:'visible'});
+      assert.deepEqual(await timeline.locator('.programme-cell').allTextContents(),
+        ['First programme','Next film 1','Next film 2','Next film 3']);
+      assert.equal(await timeline.locator('.current').innerText(),'First programme');
+      assert.notEqual(await timeline.locator('.current').evaluate(el=>getComputedStyle(el).backgroundColor),
+        await timeline.locator('.programme-cell').nth(1).evaluate(el=>getComputedStyle(el).backgroundColor));
+      assert.equal(await active.locator('.sub').isVisible(),false,'overlay has one programme timeline, no duplicate title');
+      assert.equal(await active.locator('.track').isVisible(),false);
+      assert.doesNotMatch(await overlay.innerText(),/DO NOT SHOW|Next film 4/);
+      const positions=await timeline.locator('.programme-cell').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width};}));
+      assert.ok(positions.every((p,i)=>p.w>60&&(!i||p.x>positions[i-1].x&&Math.abs(p.y-positions[0].y)<1)),'timeline is one legible horizontal strip');
       assert.equal(await active.getAttribute('aria-current'),'true');
       const alpha=await overlay.evaluate(el=>getComputedStyle(el).backgroundColor);
       assert.match(alpha,/^rgba\(.+, 0\.\d+\)$/);
@@ -499,8 +514,11 @@ async function checkLiveChannelOverlay() {
       assert.equal(await active.locator('.name').innerText(),'Test Channel','first row stays in overlay');
       await page.keyboard.press('ArrowDown');
       await active.getByText('Second Channel',{exact:true}).waitFor();
-      assert.equal(await active.locator('.sub').innerText(),'Second programme');
+      assert.deepEqual(await active.locator('.timeline .programme-cell').allTextContents(),['Second programme','Second next']);
+      assert.equal(await active.locator('.timeline .current').innerText(),'Second programme');
       assert.equal(await active.getAttribute('aria-current'),null);
+      assert.equal(catalogRequests,1,'scrolling and opening overlay reuse catalog snapshot');
+      assert.equal(infoRequests,0,'no per-channel EPG requests');
       await video.evaluate(el=>{el.currentTime=21;el.dispatchEvent(new Event('timeupdate'));});
       await lgBack(page);
       await overlay.waitFor({state:'hidden'});
@@ -554,6 +572,10 @@ async function checkLiveChannelOverlay() {
       assert.equal(await page.locator('#player').isVisible(),false,'Back outside overlay exits playback as before');
       assert.equal((await state()).src,'');
       assert.equal(await active.locator('.name').innerText(),'Second Channel');
+      assert.equal(await active.locator('.sub').innerText(),'Second programme','ordinary list still shows just the current title');
+      assert.equal(await active.locator('.track').isVisible(),true);
+      assert.equal(await active.locator('.timeline').isVisible(),false);
+      assert.equal(await page.locator('#guide').isVisible(),true);
     } finally {if(release)release();}
   });
 }
