@@ -278,8 +278,12 @@ async function checkPlaybackLiveEpg() {
     await page.keyboard.press('Escape');
     await page.locator('#player-info').waitFor({state:'hidden'});
     await page.keyboard.press('Enter');
-    await page.locator('#browser').waitFor({state:'visible'});
-    await page.locator('#guide .programme-title').getByText('New',{exact:true}).waitFor();
+    await page.locator('#browser.player-overlay').waitFor({state:'visible'});
+    await page.locator('#list .channel.active .sub').getByText('New',{exact:true}).waitFor();
+    assert.equal(await page.locator('#player').isVisible(),true);
+    assert.equal(plays,1);
+    await page.keyboard.press('Escape');
+    await page.locator('#browser').waitFor({state:'hidden'});
   });
 }
 
@@ -454,7 +458,143 @@ async function checkAutomaticRetry() {
   });
 }
 
+
+async function checkLiveChannelOverlay() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    const first=catalog.groups[1].channels[0];
+    first.programme={title:'First programme',progress:.5,time:'09:00 – 10:00'};
+    const second={id:'2'.repeat(32),number:2,name:'Second Channel',
+      programme:{title:'Second programme',progress:.25,time:'09:00 – 10:00'},next:[]};
+    catalog.groups[1].channels.push(second);
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    let release,hold=false;
+    const requests=[];
+    await page.route('**/msx/web-tv/play/*',async r=>{
+      const id=r.request().url().split('/').pop();requests.push(id);
+      if(hold)await new Promise(resolve=>{release=resolve;});
+      return r.fulfill({json:{url:base+'/'+id+'.m3u8'}});
+    });
+    try {
+      await page.goto(base+'/msx/web-tv');
+      await openPlayer();
+      const overlay=page.locator('#browser.player-overlay'), video=page.locator('#video');
+      const active=page.locator('#list .channel.active');
+      const state=()=>video.evaluate(el=>({src:el.src,plays:el.testPlayCalls,paused:el.paused,time:el.currentTime}));
+      await video.evaluate(el=>{el.dispatchEvent(new Event('playing'));el.currentTime=20;el.dispatchEvent(new Event('timeupdate'));});
+      const before=await state();
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'visible'});
+      assert.equal(await page.locator('#player').isVisible(),true,'OK may not exit playback');
+      assert.deepEqual(await state(),before,'opening overlay must not pause, load, or restart');
+      assert.deepEqual(requests,[first.id]);
+      assert.equal(await active.locator('.name').innerText(),'Test Channel');
+      assert.equal(await active.locator('.sub').innerText(),'First programme');
+      assert.equal(await active.getAttribute('aria-current'),'true');
+      const alpha=await overlay.evaluate(el=>getComputedStyle(el).backgroundColor);
+      assert.match(alpha,/^rgba\(.+, 0\.\d+\)$/);
+      const bounds=await overlay.boundingBox();
+      assert.ok(bounds.width>300&&bounds.width<page.viewportSize().width*.8,'picture must stay visible beside the panel');
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await active.locator('.name').innerText(),'Test Channel','first row stays in overlay');
+      await page.keyboard.press('ArrowDown');
+      await active.getByText('Second Channel',{exact:true}).waitFor();
+      assert.equal(await active.locator('.sub').innerText(),'Second programme');
+      assert.equal(await active.getAttribute('aria-current'),null);
+      await video.evaluate(el=>{el.currentTime=21;el.dispatchEvent(new Event('timeupdate'));});
+      await lgBack(page);
+      await overlay.waitFor({state:'hidden'});
+      assert.deepEqual(await state(),{...before,time:21},'Back only closes overlay, preserving the advancing picture');
+      assert.deepEqual(requests,[first.id]);
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'visible'});
+      assert.equal(await active.locator('.name').innerText(),'Test Channel','reopen focuses the actual playing channel');
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'hidden'});
+      assert.deepEqual(requests,[first.id],'selecting current channel does not reconnect');
+      assert.deepEqual(await state(),{...before,time:21});
+      // Pointer/touch users can dismiss the same overlay without leaving playback.
+      await page.keyboard.press('Enter');
+      await page.getByRole('button',{name:'Закрыть список'}).click();
+      await overlay.waitFor({state:'hidden'});
+      assert.deepEqual(await state(),{...before,time:21});
+
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await active.getByText('Second Channel',{exact:true}).waitFor();
+      hold=true;
+      const requested=page.waitForRequest(r=>r.url().endsWith('/play/'+second.id));
+      await page.keyboard.press('Enter');await requested;
+      assert.deepEqual(await state(),{...before,time:21},'old picture continues while tune is pending');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(requests,[first.id,second.id],'one pending tune only');
+      await page.keyboard.press('Escape');
+      const responded=page.waitForResponse(r=>r.url().endsWith('/play/'+second.id));
+      hold=false;release();await(await responded).finished();
+      await page.waitForTimeout(100);
+      assert.deepEqual(await state(),{...before,time:21},'cancelled late tune may not replace playback');
+      await page.keyboard.press('Enter');
+      await active.getByText('Test Channel',{exact:true}).waitFor();
+      await page.keyboard.press('ArrowDown');
+      await active.getByText('Second Channel',{exact:true}).waitFor();
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'hidden'});
+      await page.locator('#player-title').getByText('Second Channel',{exact:true}).waitFor();
+      assert.equal((await state()).src,base+'/'+second.id+'.m3u8');
+      assert.equal((await state()).plays,before.plays+1);
+      assert.deepEqual(requests,[first.id,second.id,second.id]);
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'visible'});
+      assert.equal(await active.locator('.name').innerText(),'Second Channel');
+      await page.evaluate(()=>window.history.back());
+      await overlay.waitFor({state:'hidden'});
+      assert.equal(await page.locator('#player').isVisible(),true,'history Back also closes overlay only');
+      await page.keyboard.press('Escape');
+      await page.locator('#browser').waitFor({state:'visible'});
+      assert.equal(await page.locator('#player').isVisible(),false,'Back outside overlay exits playback as before');
+      assert.equal((await state()).src,'');
+      assert.equal(await active.locator('.name').innerText(),'Second Channel');
+    } finally {if(release)release();}
+  });
+}
+
+async function checkOverlayRecovery() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now()+1000));
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const overlay=page.locator('#browser.player-overlay'),video=page.locator('#video');
+    await page.keyboard.press('Enter');
+    await overlay.waitFor({state:'visible'});
+    await video.evaluate(el=>{
+      Object.defineProperty(el,'error',{configurable:true,value:{code:2}});
+      el.dispatchEvent(new Event('error'));
+    });
+    await overlay.waitFor({state:'hidden'});
+    assert.equal(await page.locator('#play-retry').innerText(),'Повторить (3)');
+    await page.clock.runFor(3000);
+    assert.equal(await video.evaluate(el=>el.testPlayCalls),2);
+    await page.keyboard.press('Enter');
+    await overlay.waitFor({state:'visible'});
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await overlay.isVisible(),false);
+    assert.equal(await page.locator('#browser').isVisible(),true);
+    assert.equal(await page.locator('#player').isVisible(),false);
+    assert.equal(await video.evaluate(el=>el.src),'');
+  });
+}
+
 try {
+  await checkLiveChannelOverlay();
+  await checkOverlayRecovery();
   await checkAutomaticRetry();
   await checkPendingPlayOnHide();
   await checkTvResume();
@@ -647,7 +787,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#player-info').waitFor({state:'hidden'});
   assert.equal(await page.locator('#player').isVisible(),true);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   await page.locator('#browser').waitFor({state:'visible'});
   assert.equal(await current(),1);
   await assertLayout('★ Channel '+stopped);
@@ -673,7 +813,7 @@ try {
   await page.locator('#info-favorite[aria-pressed="false"]:not([disabled])').waitFor({state:'visible'});
   await page.keyboard.press('ArrowUp');
   await page.locator('#player-info').waitFor({state:'hidden'});
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   await page.locator('#browser').waitFor({state:'visible'});
   assert.equal(await page.locator('#counter').innerText(),'0 / 0');
   await page.keyboard.press('Escape');
@@ -741,7 +881,7 @@ try {
   await page.keyboard.press('Enter');
   await page.locator('#player').waitFor({state:'visible'});
   assert.equal(played,channels[stopped-1].id);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   await page.locator('#heading').filter({hasText:'Поиск: CHA'}).waitFor();
   await page.keyboard.press('Escape');
   await page.locator('#search-screen').waitFor({state:'visible'});
