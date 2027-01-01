@@ -548,10 +548,11 @@ async function checkLiveChannelOverlay() {
       if(process.env.TV_OVERLAY_SCREENSHOT_PATH){
         // Stub video is intentionally synthetic: this proves the live UI composition without sharing TV content.
         await video.evaluate(el=>{
-          el.style.background='radial-gradient(ellipse at 75% 22%, #fcdfab 0%, transparent 28%), linear-gradient(152deg, transparent 53%, #124b58 53.1%, #143b46 70%, transparent 70.1%), linear-gradient(25deg,#142c40 15%,#4a7882 35%,#b5d4cb 59%,#638eac 90%)';
+          el.style.opacity='0';
+          document.getElementById('player').style.background='radial-gradient(ellipse at 75% 22%, #fcdfab 0%, transparent 28%), linear-gradient(152deg, transparent 53%, #124b58 53.1%, #143b46 70%, transparent 70.1%), linear-gradient(25deg,#142c40 15%,#4a7882 35%,#b5d4cb 59%,#638eac 90%)';
         });
         await page.screenshot({path:process.env.TV_OVERLAY_SCREENSHOT_PATH});
-        await video.evaluate(el=>{el.style.background='';});
+        await video.evaluate(el=>{el.style.opacity='';document.getElementById('player').style.background='';});
       }
       await page.keyboard.press('ArrowUp');
       assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel','first row stays in overlay');

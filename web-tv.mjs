@@ -54,7 +54,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   var headerIndex=-1, searchOrigin=null, searchResults=false, query='', language='ru', keyRow=0, keyCol=0, resultFocus=-1, matches=[], keyboardRows=[];
   var barTimer = 0, playing = null, infoOpen = false, favoritePending = false, infoSerial = 0;
   var stream = null, hiddenPlayer=false, blurredPlayer=null;
-  var overlayOpen=false, overlayTuning=false;
+  var overlayOpen=false, overlayTuning=false, overlayControls=false;
   var overlayTick=30*60000, overlayHorizon=6*overlayTick, axisStart=NaN, axisMarker=-1, axisFormat;
   try {axisFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Riga',hour:'2-digit',minute:'2-digit',hour12:false});} catch(e) {}
   var guideOffset=0, nextGuideRefresh=Infinity, guideRefreshing=false, lastGuideSignature='';
@@ -183,7 +183,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
         if(entries[i].id===selectedId){index=i;break;}
       }
     }
-    $('heading').textContent = next === 'groups' ? 'Категории' : searchResults ? 'Поиск: '+query : groups[groupIndex].name;
+    $('heading').textContent = overlayOpen ? 'Телепрограмма' : next === 'groups' ? 'Категории' : searchResults ? 'Поиск: '+query : groups[groupIndex].name;
     lastGuide = ''; selected = 0; slots.forEach(function(slot){slot.key='';});
     $('overlay-empty').hidden=!overlayOpen||entries.length>0;
     measure(); scroll = createScroll(entries.length, visible); scroll.jump(index || 0);
@@ -193,6 +193,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     if(mode!=='player'||!playing||overlayOpen||!stream||stream.failed)return;
     stopHold();closeInfo();clearTimeout(barTimer);$('playerbar').hidden=true;
     overlayOpen=true;overlayTuning=false;axisStart=NaN;axisMarker=-1;
+    overlayControls=video.controls;video.controls=false;
     $('overlay-axis').hidden=false;$('overlay-now-line').hidden=false;
     $('browser').className='channel-mode player-overlay';$('browser').hidden=false;
     $('overlay-close').hidden=false;$('browse-hint').hidden=true;$('overlay-hint').hidden=false;
@@ -206,7 +207,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function closeOverlay(){
     if(!overlayOpen)return;
-    cancelOverlayTune();stopHold();overlayOpen=false;
+    cancelOverlayTune();stopHold();overlayOpen=false;video.controls=overlayControls;
     $('browser').hidden=true;$('browser').className='channel-mode';
     $('overlay-close').hidden=true;$('overlay-empty').hidden=true;
     $('overlay-axis').hidden=true;$('overlay-now-line').hidden=true;
@@ -870,7 +871,7 @@ export function webTvClientScript(startupTimeoutSeconds=60) {
 
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+','+(seconds*1000)+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0904"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span><button id="overlay-close" hidden type="button" aria-label="Закрыть список">×</button></div><div id="overlay-axis" hidden><span class="overlay-axis-left">Канал</span><div id="overlay-axis-ticks"><span id="overlay-axis-now" aria-hidden="true"></span></div></div><div class="columns"><div id="overlay-now-line" hidden aria-hidden="true"></div><section id="list" aria-label="Каналы"><div id="rows"></div><p id="overlay-empty" hidden>Нет каналов в этой категории.</p></section><aside id="guide"></aside></div><footer id="browse-hint">↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer><footer id="overlay-hint" hidden>↑ ↓ Каналы · OK Переключить · Back Закрыть</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0907"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0905"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span><button id="overlay-close" hidden type="button" aria-label="Закрыть список">×</button></div><div id="overlay-axis" hidden><span class="overlay-axis-left">Канал</span><div id="overlay-axis-ticks"><span id="overlay-axis-now" aria-hidden="true"><span class="now-label">Сейчас</span></span></div></div><div class="columns"><div id="overlay-now-line" hidden aria-hidden="true"></div><section id="list" aria-label="Каналы"><div id="rows"></div><p id="overlay-empty" hidden>Нет каналов в этой категории.</p></section><aside id="guide"></aside></div><footer id="browse-hint">↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer><footer id="overlay-hint" hidden>↑ ↓ Каналы · OK Переключить · Back Закрыть</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0908"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -933,7 +934,7 @@ footer{color:${theme.muted};padding-top:1vh;font-size:.7em}
 #player{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;background:#000}
 /* Keep the real video under the channel panel; use translucent surfaces,
    not opacity on text, and leave the right side of the picture unobstructed. */
-#browser.player-overlay{position:fixed;z-index:3;left:0;top:0;bottom:0;width:78vw;height:100%;padding:2vh 2vw;background:rgba(9,13,21,.48);text-shadow:0 1px 3px #000}
+#browser.player-overlay{position:fixed;z-index:3;left:0;top:0;bottom:0;width:78vw;height:100%;padding:2vh 2vw;background:rgba(7,20,39,.52);text-shadow:0 1px 3px #000}
 .player-overlay .heading{height:9vh}
 .player-overlay .heading h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.15em}
 .player-overlay #counter{margin:0 1vw;color:#F1F5FA;white-space:nowrap}
@@ -941,16 +942,18 @@ footer{color:${theme.muted};padding-top:1vh;font-size:.7em}
 #overlay-axis{display:flex;height:5vh;align-items:stretch;color:#E2E8F0;font-size:.73em}
 .overlay-axis-left{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;font-weight:bold}
 #overlay-axis-ticks{flex:1;position:relative;min-width:0}
-.axis-tick{position:absolute;top:30%;transform:translateX(-50%);white-space:nowrap;z-index:2}
+.axis-tick{position:absolute;top:48%;transform:translateX(-50%);white-space:nowrap;z-index:2}
 .axis-tick.first{transform:none}
 .axis-tick.last{transform:translateX(-100%)}
 #overlay-axis-now,#overlay-now-line{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-1px);background:#FFD38A;pointer-events:none}
+#overlay-axis-now{z-index:3}
+.now-label{position:absolute;top:0;left:0;transform:translateX(-50%);white-space:nowrap;font-size:.84em;color:#FFD38A;font-weight:bold;background:rgba(7,20,39,.65);padding:0 .25em}
 #overlay-now-line{z-index:2}
 .player-overlay .columns{height:73vh}
 .player-overlay #list{width:100%;outline:none}
 .player-overlay #guide{display:none}
-.player-overlay .channel{background:rgba(25,33,43,.48);border:0;border-radius:4px;padding:0}
-.player-overlay .channel.active{background:rgba(22,69,63,.68);box-shadow:inset 0 0 0 2px ${theme.accent}}
+.player-overlay .channel{background:rgba(24,43,65,.38);border:0;border-radius:4px;padding:0}
+.player-overlay .channel.active{background:rgba(22,79,79,.62);box-shadow:inset 0 0 0 2px ${theme.accent}}
 .player-overlay .channel > .number,.player-overlay .channel > .logo,.player-overlay .channel > .label{display:none!important}
 .overlay-channel{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;min-width:0;height:100%;border-right:1px solid rgba(226,232,240,.3)}
 .overlay-number{width:2.2em;flex-shrink:0;text-align:center;color:#E2E8F0;font-size:.78em}
@@ -958,8 +961,8 @@ footer{color:${theme.muted};padding-top:1vh;font-size:.7em}
 .player-overlay .channel.playing .overlay-number{color:${theme.accent};font-weight:bold}
 .player-overlay .channel.playing .overlay-number:before{content:'● ';font-size:.65em}
 .timeline{position:relative;flex:1;min-width:0;height:100%;background-image:linear-gradient(to right,rgba(226,232,240,.16) 1px,transparent 1px);background-size:16.6666667% 100%}
-.programme-cell{position:absolute;top:4px;bottom:4px;padding:0;overflow:hidden;background:rgba(9,13,21,.44);border-right:1px solid rgba(226,232,240,.35);display:flex;align-items:center;color:#F1F5FA;font-size:.76em;min-width:0}
-.programme-cell.current{background:rgba(22,69,63,.82);font-weight:bold}
+.programme-cell{position:absolute;top:4px;bottom:4px;padding:0;overflow:hidden;background:rgba(7,21,40,.34);border-right:1px solid rgba(226,232,240,.35);display:flex;align-items:center;color:#F1F5FA;font-size:.76em;min-width:0}
+.programme-cell.current{background:rgba(12,86,86,.74);font-weight:bold}
 .programme-cell.untimed{color:#E2E8F0;background:rgba(9,13,21,.25);border-right:0}
 .programme-cell span{padding:0 .4vw;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2;max-height:2.4em;word-break:break-word}
 #overlay-hint{color:#E2E8F0}
