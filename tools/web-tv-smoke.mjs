@@ -577,6 +577,17 @@ async function checkLiveChannelOverlay() {
       assert.deepEqual(requests,[first.id],'selecting current channel does not reconnect');
       assert.equal(await video.evaluate(el=>el.controls),playerControls,'same-channel OK restores controls');
       assert.deepEqual(await state(),{...before,time:21});
+      // Keyboard activation of the close button must dismiss, not tune the highlighted channel.
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await active.locator('.overlay-channel-name').filter({hasText:'Second Channel'}).waitFor({state:'visible'});
+      const closeButton=page.getByRole('button',{name:'Закрыть список'});
+      await closeButton.focus();
+      assert.equal(await closeButton.evaluate(el=>el===document.activeElement),true);
+      await page.keyboard.press('Enter');
+      await overlay.waitFor({state:'hidden'});
+      assert.deepEqual(requests,[first.id],'the focused close button may not tune the selection');
+      assert.deepEqual(await state(),{...before,time:21});
       // Pointer/touch users can dismiss the same overlay without leaving playback.
       await page.keyboard.press('Enter');
       await page.getByRole('button',{name:'Закрыть список'}).click();
