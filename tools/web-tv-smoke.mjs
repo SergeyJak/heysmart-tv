@@ -498,9 +498,12 @@ async function checkLiveChannelOverlay() {
       const state=()=>video.evaluate(el=>({src:el.src,plays:el.testPlayCalls,paused:el.paused,time:el.currentTime}));
       await video.evaluate(el=>{el.dispatchEvent(new Event('playing'));el.currentTime=20;el.dispatchEvent(new Event('timeupdate'));});
       const before=await state();
+      const playerControls=await video.evaluate(el=>el.controls);
+      assert.equal(playerControls,true,'native controls available during ordinary playback');
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'visible'});
       assert.equal(await page.locator('#player').isVisible(),true,'OK may not exit playback');
+      assert.equal(await video.evaluate(el=>el.controls),false,'native controls may not obscure the guide or capture remote focus');
       assert.deepEqual(await state(),before,'opening overlay must not pause, load, or restart');
       assert.deepEqual(requests,[first.id]);
       assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel');
@@ -526,6 +529,7 @@ async function checkLiveChannelOverlay() {
       near(positions[1].x,axisBounds.x+axisBounds.width/6);
       near(positions[1].w,axisBounds.width/6);
       near(positions[2].w,positions[1].w*2);
+      assert.equal(await page.locator('#overlay-axis-now .now-label').innerText(),'Сейчас');
       const marker=await page.locator('#overlay-now-line').boundingBox();
       const headerMarker=await page.locator('#overlay-axis-now').boundingBox();
       near(marker.x,axisBounds.x+axisBounds.width/12);
@@ -562,6 +566,7 @@ async function checkLiveChannelOverlay() {
       await lgBack(page);
       await overlay.waitFor({state:'hidden'});
       assert.deepEqual(await state(),{...before,time:21},'Back only closes overlay, preserving the advancing picture');
+      assert.equal(await video.evaluate(el=>el.controls),playerControls,'Back restores prior native media controls');
       assert.deepEqual(requests,[first.id]);
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'visible'});
@@ -569,6 +574,7 @@ async function checkLiveChannelOverlay() {
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'hidden'});
       assert.deepEqual(requests,[first.id],'selecting current channel does not reconnect');
+      assert.equal(await video.evaluate(el=>el.controls),playerControls,'same-channel OK restores controls');
       assert.deepEqual(await state(),{...before,time:21});
       // Pointer/touch users can dismiss the same overlay without leaving playback.
       await page.keyboard.press('Enter');
@@ -599,6 +605,7 @@ async function checkLiveChannelOverlay() {
       await page.locator('#player-title').getByText('Second Channel',{exact:true}).waitFor();
       assert.equal((await state()).src,base+'/'+second.id+'.m3u8');
       assert.equal((await state()).plays,before.plays+1);
+      assert.equal(await video.evaluate(el=>el.controls),playerControls,'channel switch restores controls');
       assert.deepEqual(requests,[first.id,second.id,second.id]);
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'visible'});
