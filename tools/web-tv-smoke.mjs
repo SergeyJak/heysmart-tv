@@ -543,8 +543,24 @@ async function checkLiveChannelOverlay() {
       assert.equal(await active.getAttribute('aria-current'),'true');
       const alpha=await overlay.evaluate(el=>getComputedStyle(el).backgroundColor);
       assert.match(alpha,/^rgba\(.+, 0\.\d+\)$/);
-      const bounds=await overlay.boundingBox();
-      assert.ok(bounds.width>300&&bounds.width<page.viewportSize().width*.8,'picture must stay visible beside the panel');
+      const assertFullScreen=async()=>{
+        const bounds=await overlay.boundingBox(), viewport=page.viewportSize();
+        near(bounds.x,0);near(bounds.y,0);
+        near(bounds.width,viewport.width);near(bounds.height,viewport.height);
+        const columns=await overlay.locator('.columns').boundingBox();
+        const footer=await page.locator('#overlay-hint').boundingBox();
+        assert.ok(columns.width>=viewport.width*.94,'grid uses the full screen width with only safe margins');
+        assert.ok(columns.height>=viewport.height*.75,'grid uses available screen height');
+        assert.ok(footer.y+footer.height<=viewport.height+1,'remote hints stay inside safe viewport');
+        near((await page.locator('#overlay-axis-ticks').boundingBox()).x,(await timeline.boundingBox()).x);
+        assert.equal(await video.isVisible(),true,'live video stays visible beneath the translucent guide');
+        assert.deepEqual(await state(),before,'resizing the overlay must not interrupt playback');
+      };
+      await assertFullScreen();
+      await page.setViewportSize({width:720,height:960});
+      await assertFullScreen();
+      await page.setViewportSize({width:1280,height:720});
+      await assertFullScreen();
       if(process.env.TV_OVERLAY_SCREENSHOT_PATH){
         // Stub video is intentionally synthetic: this proves the live UI composition without sharing TV content.
         await video.evaluate(el=>{
