@@ -462,12 +462,16 @@ async function checkAutomaticRetry() {
 async function checkLiveChannelOverlay() {
   await compatibilityPage(async(page,catalog,openPlayer)=>{
     await stubMedia(page);
+    const start=Date.UTC(2027,0,1,7,0),now=start+15*60000;
+    await page.addInitScript(now=>{Date.now=()=>now;},now);
+    const p=(title,from,to,description)=>({title,start:start+from*60000,stop:start+to*60000,
+      time:'fixture time',description,progress:0});
     const first=catalog.groups[1].channels[0];
-    first.programme={title:'First programme',description:'DO NOT SHOW DESCRIPTION',progress:.5,time:'09:00 – 10:00'};
-    first.next=[1,2,3,4].map(n=>({title:'Next film '+n,time:n+':00',description:'DO NOT SHOW UPCOMING DESCRIPTION'}));
+    first.programme=p('First programme',-15,30,'DO NOT SHOW DESCRIPTION');
+    first.next=[p('Next film 1',30,60,'DO NOT SHOW UPCOMING DESCRIPTION'),
+      p('Next film 2',60,120),p('Next film 3',120,180),p('Next film 4',180,210)];
     const second={id:'2'.repeat(32),number:2,name:'Second Channel',
-      programme:{title:'Second programme',progress:.25,time:'09:00 – 10:00'},next:[
-        {title:'Second next',time:'10:00',description:'DO NOT SHOW UPCOMING DESCRIPTION'}]};
+      programme:p('Second programme',5,45),next:[p('Second next',45,90,'DO NOT SHOW UPCOMING DESCRIPTION')]};
     catalog.groups[1].channels.push(second);
     let catalogRequests=0,infoRequests=0;
     await page.route('**/msx/web-tv/catalog',r=>{catalogRequests++;return r.fulfill({json:catalog});});
@@ -492,29 +496,49 @@ async function checkLiveChannelOverlay() {
       assert.equal(await page.locator('#player').isVisible(),true,'OK may not exit playback');
       assert.deepEqual(await state(),before,'opening overlay must not pause, load, or restart');
       assert.deepEqual(requests,[first.id]);
-      assert.equal(await active.locator('.name').innerText(),'Test Channel');
+      assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel');
       const timeline=active.locator('.timeline');
       await timeline.waitFor({state:'visible'});
-      assert.deepEqual(await timeline.locator('.programme-cell').allTextContents(),
+      assert.deepEqual(await timeline.locator('.programme-cell:visible').allTextContents(),
         ['First programme','Next film 1','Next film 2','Next film 3']);
       assert.equal(await timeline.locator('.current').innerText(),'First programme');
       assert.notEqual(await timeline.locator('.current').evaluate(el=>getComputedStyle(el).backgroundColor),
-        await timeline.locator('.programme-cell').nth(1).evaluate(el=>getComputedStyle(el).backgroundColor));
+        await timeline.locator('.programme-cell:visible').nth(1).evaluate(el=>getComputedStyle(el).backgroundColor));
       assert.equal(await active.locator('.sub').isVisible(),false,'overlay has one programme timeline, no duplicate title');
       assert.equal(await active.locator('.track').isVisible(),false);
       assert.doesNotMatch(await overlay.innerText(),/DO NOT SHOW|Next film 4/);
-      const positions=await timeline.locator('.programme-cell').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width};}));
+      const positions=await timeline.locator('.programme-cell:visible').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width};}));
       assert.ok(positions.every((p,i)=>p.w>60&&(!i||p.x>positions[i-1].x&&Math.abs(p.y-positions[0].y)<1)),'timeline is one legible horizontal strip');
+      const axis=page.locator('#overlay-axis-ticks');
+      assert.deepEqual(await axis.locator('.axis-tick').allTextContents(),['09:00','09:30','10:00','10:30','11:00','11:30','12:00']);
+      const axisBounds=await axis.boundingBox(), timelineBounds=await timeline.boundingBox();
+      assert.ok(Math.abs(axisBounds.x-timelineBounds.x)<2&&Math.abs(axisBounds.width-timelineBounds.width)<2,'programme grid shares one time axis');
+      const near=(a,b)=>assert.ok(Math.abs(a-b)<3,JSON.stringify({a,b}));
+      near(positions[0].x,axisBounds.x);
+      near(positions[0].w,axisBounds.width/6);
+      near(positions[1].x,axisBounds.x+axisBounds.width/6);
+      near(positions[1].w,axisBounds.width/6);
+      near(positions[2].w,positions[1].w*2);
+      const marker=await page.locator('#overlay-now-line').boundingBox();
+      const headerMarker=await page.locator('#overlay-axis-now').boundingBox();
+      near(marker.x,axisBounds.x+axisBounds.width/12);
+      near(marker.x,headerMarker.x);
+      assert.ok(marker.height>timelineBounds.height*3,'single current-time marker spans rows');
+      const secondRow=page.locator('#list .channel').filter({has:page.locator('.overlay-channel-name',{hasText:'Second Channel'})});
+      const secondCells=await secondRow.locator('.timeline .programme-cell:visible').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,w:r.width};}));
+      near(secondCells[0].x,axisBounds.x+axisBounds.width*5/180);
+      near(secondCells[0].w,axisBounds.width*40/180);
+      near(secondCells[1].x,axisBounds.x+axisBounds.width*45/180);
       assert.equal(await active.getAttribute('aria-current'),'true');
       const alpha=await overlay.evaluate(el=>getComputedStyle(el).backgroundColor);
       assert.match(alpha,/^rgba\(.+, 0\.\d+\)$/);
       const bounds=await overlay.boundingBox();
       assert.ok(bounds.width>300&&bounds.width<page.viewportSize().width*.8,'picture must stay visible beside the panel');
       await page.keyboard.press('ArrowUp');
-      assert.equal(await active.locator('.name').innerText(),'Test Channel','first row stays in overlay');
+      assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel','first row stays in overlay');
       await page.keyboard.press('ArrowDown');
       await active.getByText('Second Channel',{exact:true}).waitFor();
-      assert.deepEqual(await active.locator('.timeline .programme-cell').allTextContents(),['Second programme','Second next']);
+      assert.deepEqual(await active.locator('.timeline .programme-cell:visible').allTextContents(),['Second programme','Second next']);
       assert.equal(await active.locator('.timeline .current').innerText(),'Second programme');
       assert.equal(await active.getAttribute('aria-current'),null);
       assert.equal(catalogRequests,1,'scrolling and opening overlay reuse catalog snapshot');
@@ -526,7 +550,7 @@ async function checkLiveChannelOverlay() {
       assert.deepEqual(requests,[first.id]);
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'visible'});
-      assert.equal(await active.locator('.name').innerText(),'Test Channel','reopen focuses the actual playing channel');
+      assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel','reopen focuses the actual playing channel');
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'hidden'});
       assert.deepEqual(requests,[first.id],'selecting current channel does not reconnect');
@@ -563,7 +587,7 @@ async function checkLiveChannelOverlay() {
       assert.deepEqual(requests,[first.id,second.id,second.id]);
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'visible'});
-      assert.equal(await active.locator('.name').innerText(),'Second Channel');
+      assert.equal(await active.locator('.overlay-channel-name').innerText(),'Second Channel');
       await page.evaluate(()=>window.history.back());
       await overlay.waitFor({state:'hidden'});
       assert.equal(await page.locator('#player').isVisible(),true,'history Back also closes overlay only');
@@ -576,6 +600,7 @@ async function checkLiveChannelOverlay() {
       assert.equal(await active.locator('.track').isVisible(),true);
       assert.equal(await active.locator('.timeline').isVisible(),false);
       assert.equal(await page.locator('#guide').isVisible(),true);
+      assert.equal(await page.locator('#overlay-axis').isVisible(),false);
     } finally {if(release)release();}
   });
 }
