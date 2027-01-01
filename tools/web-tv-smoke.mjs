@@ -260,7 +260,7 @@ async function checkPlaybackLiveEpg() {
     await page.clock.pauseAt(new Date(start+1000));
     const channel=catalog.groups[1].channels[0];
     channel.programme={title:'Old',time:'12:00',start:start-60000,stop:start+10000,description:'Old',progress:0};
-    channel.next=[{title:'New',time:'12:01',start:start+10000,stop:start+60000,description:'New'}];
+    channel.next=[{title:'New',time:'12:01',start:start+10000,stop:start+60*60000,description:'New'}];
     let plays=0;
     await page.route('**/msx/web-tv/play/*',r=>{plays++;return r.fulfill({json:{url:base+'/sample.m3u8'}});});
     await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
