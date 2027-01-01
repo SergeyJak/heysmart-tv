@@ -639,6 +639,24 @@ async function checkLiveChannelOverlay() {
   });
 }
 
+async function checkPlayerChannelsButton() {
+  await compatibilityPage(async(page,catalog,openPlayer)=>{
+    await stubMedia(page);
+    await page.route('**/msx/web-tv/catalog',r=>r.fulfill({json:catalog}));
+    await page.goto(base+'/msx/web-tv');
+    await openPlayer();
+    const back=page.getByRole('button',{name:'Каналы',exact:true});
+    await back.waitFor({state:'visible'});
+    await back.focus();
+    assert.equal(await back.evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#browser.player-overlay').isVisible(),false,'focused Channels button retains original action');
+    await page.locator('#browser').waitFor({state:'visible'});
+    assert.equal(await page.locator('#player').isVisible(),false);
+    assert.equal(await page.locator('#video').evaluate(el=>el.src),'');
+  });
+}
+
 async function checkOverlayRecovery() {
   await compatibilityPage(async(page,catalog,openPlayer)=>{
     await stubMedia(page);
@@ -675,6 +693,7 @@ async function checkOverlayRecovery() {
 
 try {
   await checkLiveChannelOverlay();
+  await checkPlayerChannelsButton();
   await checkOverlayRecovery();
   await checkAutomaticRetry();
   await checkPendingPlayOnHide();
