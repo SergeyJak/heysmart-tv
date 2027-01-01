@@ -54,6 +54,9 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   var headerIndex=-1, searchOrigin=null, searchResults=false, query='', language='ru', keyRow=0, keyCol=0, resultFocus=-1, matches=[], keyboardRows=[];
   var barTimer = 0, playing = null, infoOpen = false, favoritePending = false, infoSerial = 0;
   var stream = null, hiddenPlayer=false, blurredPlayer=null;
+  var overlayOpen=false, overlayTuning=false, overlayControls=false;
+  var overlayTick=30*60000, overlayHorizon=6*overlayTick, axisStart=NaN, axisMarker=-1, axisFormat;
+  try {axisFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Riga',hour:'2-digit',minute:'2-digit',hour12:false});} catch(e) {}
   var guideOffset=0, nextGuideRefresh=Infinity, guideRefreshing=false, lastGuideSignature='';
   function guideNow(){return Date.now()+guideOffset;}
   function syncGuideClock(timestamp,startedAt){
@@ -81,7 +84,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     item.programme=fresh.programme;item.next=fresh.next;item.guideUpdatedAt=fresh.guideUpdatedAt;
   }
   function repaintGuide(){
-    if(mode==='channels'&&scroll&&!held)render(scroll.frame(performance.now()));
+    if((mode==='channels'||overlayOpen)&&scroll&&!held)render(scroll.frame(performance.now()));
     if(playing&&mode==='player'){
       var p=guideAt(playing,guideNow()).programme;
       var title=p?p.title:'';
@@ -110,7 +113,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   function guideTick(){if(document.hidden)return;repaintGuide();refreshGuide();}
 
   function showPlayerBar() {
-    if(infoOpen)return;
+    if(infoOpen||overlayOpen)return;
     clearTimeout(barTimer);
     $('playerbar').hidden=false;
     if(!stream||!stream.failed)barTimer=setTimeout(function(){if(mode==='player')$('playerbar').hidden=true;},4000);
@@ -153,7 +156,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function stopHold() { if (scroll) scroll.up(0); held = 0; }
   function showMode(next) {
-    mode = next; stopHold(); clearTimeout(barTimer); closeInfo(); leaveHeader();
+    closeOverlay();mode = next; stopHold(); clearTimeout(barTimer); closeInfo(); leaveHeader();
     $('search-screen').hidden=next!=='search';
     $('sort-controls').hidden=next!=='channels';
     paintSort();
@@ -170,16 +173,72 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function channelEntries(){return sortWebChannels(searchResults?matches:(groups[groupIndex]||{channels:[]}).channels,sortMode,recent);}
   function showList(next, index, selectedId) {
-    showMode(next); entries = next === 'groups' ? groups : channelEntries();
+    showMode(next); paintList(next,index,selectedId);
+  }
+  function listMode(){return overlayOpen?'channels':mode;}
+  function paintList(next,index,selectedId){
+    entries = next === 'groups' ? groups : channelEntries();
     if(next==='channels'&&selectedId){
       for(var i=0;i<entries.length;i++){
         if(entries[i].id===selectedId){index=i;break;}
       }
     }
-    $('heading').textContent = next === 'groups' ? 'Категории' : searchResults ? 'Поиск: '+query : groups[groupIndex].name;
+    $('heading').textContent = overlayOpen ? 'Телепрограмма' : next === 'groups' ? 'Категории' : searchResults ? 'Поиск: '+query : groups[groupIndex].name;
     lastGuide = ''; selected = 0; slots.forEach(function(slot){slot.key='';});
+    $('overlay-empty').hidden=!overlayOpen||entries.length>0;
     measure(); scroll = createScroll(entries.length, visible); scroll.jump(index || 0);
     render(scroll.frame(performance.now()));
+  }
+  function openOverlay(){
+    if(mode!=='player'||!playing||overlayOpen||!stream||stream.failed)return;
+    stopHold();closeInfo();clearTimeout(barTimer);$('playerbar').hidden=true;
+    overlayOpen=true;overlayTuning=false;axisStart=NaN;axisMarker=-1;
+    overlayControls=video.controls;video.controls=false;
+    $('overlay-axis').hidden=false;$('overlay-now-line').hidden=false;
+    $('browser').className='channel-mode player-overlay';$('browser').hidden=false;
+    $('overlay-close').hidden=false;$('browse-hint').hidden=true;$('overlay-hint').hidden=false;
+    list.setAttribute('role','listbox');list.setAttribute('tabindex','-1');
+    paintList('channels',Math.min(selected,Math.max(0,channelEntries().length-1)),playing.id);
+    list.focus();keepBackInApp();
+  }
+  function cancelOverlayTune(){
+    if(!overlayTuning)return;
+    playSerial++;overlayTuning=false;status('');
+  }
+  function closeOverlay(){
+    if(!overlayOpen)return;
+    cancelOverlayTune();stopHold();overlayOpen=false;video.controls=overlayControls;
+    $('browser').hidden=true;$('browser').className='channel-mode';
+    $('overlay-close').hidden=true;$('overlay-empty').hidden=true;
+    $('overlay-axis').hidden=true;$('overlay-now-line').hidden=true;
+    $('overlay-hint').hidden=true;$('browse-hint').hidden=false;
+    list.removeAttribute('role');list.removeAttribute('tabindex');list.removeAttribute('aria-activedescendant');
+    if(document.activeElement===list||document.activeElement===$('overlay-close'))document.activeElement.blur();
+    slots.forEach(function(slot){
+      slot.el.removeAttribute('role');slot.el.removeAttribute('aria-selected');slot.el.removeAttribute('aria-current');
+      slot.identity.hidden=true;slot.timeline.hidden=true;slot.overlayName.textContent='';slot.overlayNumber.textContent='';
+      slot.timelineKey='';slot.cells.forEach(function(cell){cell.el.hidden=true;cell.title.textContent='';cell.el.removeAttribute('title');});
+    });
+    status('');
+  }
+  function tuneOverlay(){
+    if(!overlayOpen||mode!=='player'||overlayTuning||!entries[selected]||!playing||!stream||stream.failed)return;
+    var item=entries[selected];
+    if(item.id===playing.id){closeOverlay();return;}
+    // The existing source and watchdog stay active while the tune is pending.
+    // Back or a playback failure invalidates the response without stopping it.
+    var serial=++playSerial, attempt=stream;
+    overlayTuning=true;stopHold();status('Переключение на '+item.name+'…');
+    api('/msx/web-tv/play/'+item.id,{method:'POST'}).then(function(data){
+      if(serial!==playSerial||!overlayOpen||mode!=='player'||stream!==attempt||attempt.failed||document.hidden)return;
+      overlayTuning=false;closeOverlay();
+      recent=[item.id].concat(recent.filter(function(id){return id!==item.id;})).slice(0,5000);
+      playing=item;$('player-title').textContent=item.name;repaintGuide();
+      // Assigning the new source on the same video element switches streams.
+      startPlayback(data.url);
+    }).catch(function(e){
+      if(serial===playSerial&&overlayOpen){overlayTuning=false;status(e.message);}
+    });
   }
   function measure() {
     rowHeight = Math.max(1, list.clientHeight / visible);
@@ -187,7 +246,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function buildSlots() {
     for (var i=0;i<visible+4;i++) {
-      var el=document.createElement('div'); el.className='channel';
+      var el=document.createElement('div'); el.className='channel'; el.id='channel-slot-'+i;
       var number=document.createElement('span'); number.className='number';
       var logo=document.createElement('img'); logo.className='logo'; logo.alt=''; logo.hidden=true;
       var body=document.createElement('div'); body.className='label';
@@ -196,23 +255,90 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       var track=document.createElement('div'); track.className='track';
       var progress=document.createElement('div'); progress.className='progress'; track.appendChild(progress);
       body.appendChild(title); body.appendChild(sub); body.appendChild(track);
-      el.appendChild(number); el.appendChild(logo); el.appendChild(body); layer.appendChild(el);
-      var slot={el:el,number:number,logo:logo,title:title,sub:sub,track:track,progress:progress,index:-1,key:''};
+      el.appendChild(number); el.appendChild(logo); el.appendChild(body);
+      var identity=document.createElement('div');identity.className='overlay-channel';identity.hidden=true;
+      var overlayNumber=document.createElement('span');overlayNumber.className='overlay-number';
+      var overlayName=document.createElement('span');overlayName.className='overlay-channel-name';
+      identity.appendChild(overlayNumber);identity.appendChild(overlayName);el.appendChild(identity);
+      var timeline=document.createElement('div');timeline.className='timeline';timeline.hidden=true;
+      var cells=[];
+      for(var j=0;j<6;j++){
+        var cell=document.createElement('div');cell.className='programme-cell';cell.hidden=true;
+        var cellTitle=document.createElement('span');cell.appendChild(cellTitle);timeline.appendChild(cell);
+        cells.push({el:cell,title:cellTitle});
+      }
+      el.appendChild(timeline);layer.appendChild(el);
+      var slot={el:el,number:number,logo:logo,title:title,sub:sub,track:track,progress:progress,index:-1,key:'',
+        identity:identity,overlayNumber:overlayNumber,overlayName:overlayName,timeline:timeline,cells:cells,timelineKey:''};
       logo.addEventListener('error',function(){this.hidden=true;});
-      el.addEventListener('click',function(){var index=Number(this.dataset.index); if(!Number.isInteger(index)||!entries[index])return; scroll.jump(index); selected=index; activate();});
+      el.addEventListener('click',function(){var index=Number(this.dataset.index); if(overlayTuning||!Number.isInteger(index)||!entries[index])return; scroll.jump(index); selected=index; if(overlayOpen)tuneOverlay();else activate();});
       slots.push(slot);
     }
   }
+  function formatAxisTime(ms){
+    var date=new Date(ms);
+    if(axisFormat)return axisFormat.format(date);
+    return ('0'+date.getHours()).slice(-2)+':'+('0'+date.getMinutes()).slice(-2);
+  }
+  function paintOverlayAxis(now){
+    var start=Math.floor(now/overlayTick)*overlayTick;
+    if(start!==axisStart){
+      axisStart=start;
+      var ticks=$('overlay-axis-ticks'),old=ticks.querySelectorAll('.axis-tick');
+      for(var i=0;i<old.length;i++)ticks.removeChild(old[i]);
+      for(var j=0;j<=6;j++){
+        var tick=document.createElement('span');tick.className='axis-tick'+(j===0?' first':j===6?' last':'');
+        tick.style.left=(j/6*100)+'%';tick.textContent=formatAxisTime(start+j*overlayTick);ticks.appendChild(tick);
+      }
+    }
+    var marker=(now-axisStart)/overlayHorizon;
+    if(marker!==axisMarker){
+      axisMarker=marker;
+      $('overlay-axis-now').style.left=(100*marker)+'%';
+      $('overlay-now-line').style.left=(24+76*marker)+'%';
+    }
+  }
+  function paintTimeline(slot,item,now){
+    var end=axisStart+overlayHorizon;
+    var schedule=(item.programme?[item.programme]:[]).concat(item.next||[]).filter(function(p){
+      return typeof p.start==='number'&&typeof p.stop==='number'&&isFinite(p.start)&&isFinite(p.stop)
+        &&p.stop>now&&p.stop>p.start&&p.start<end;
+    }).sort(function(a,b){return a.start-b.start;});
+    var blocks=[],previousEnd=axisStart;
+    schedule.forEach(function(p){
+      var left=Math.max(axisStart,p.start,previousEnd),right=Math.min(end,p.stop);
+      if(right<=left||blocks.length>=slot.cells.length)return;
+      blocks.push({title:p.title||'Без названия',left:(left-axisStart)/overlayHorizon*100,
+        width:(right-left)/overlayHorizon*100,current:p.start<=now&&now<p.stop,untimed:false});
+      previousEnd=right;
+    });
+    if(!blocks.length){
+      var p=guideAt(item,now).programme;
+      blocks.push({title:p?p.title:'Нет данных EPG',left:0,width:100,current:false,untimed:true});
+    }
+    var key=JSON.stringify(blocks);
+    if(key===slot.timelineKey)return;
+    slot.timelineKey=key;
+    slot.cells.forEach(function(cell,i){
+      var block=blocks[i];cell.el.hidden=!block;
+      if(!block){cell.title.textContent='';cell.el.removeAttribute('title');return;}
+      cell.el.className='programme-cell'+(block.current?' current':'')+(block.untimed?' untimed':'');
+      cell.el.style.left=block.left+'%';cell.el.style.width=block.width+'%';
+      cell.title.textContent=block.title;cell.el.title=block.title;
+    });
+  }
   function setGuide(item) {
-    if (!item) {lastGuide=mode+'|undefined';guide.textContent=searchResults?'Ничего не найдено':'Нет каналов. Добавляйте любимые каналы из меню просмотра.';return;}
-    var key=mode+'|'+(item.id||item.name);
-    var live=mode==='groups'?null:guideAt(item,guideNow());
+    var view=listMode();
+    if(overlayOpen){lastGuide=view+'|'+(item&&(item.id||item.name));return;}
+    if (!item) {lastGuide=view+'|undefined';guide.textContent=searchResults?'Ничего не найдено':'Нет каналов. Добавляйте любимые каналы из меню просмотра.';return;}
+    var key=view+'|'+(item.id||item.name);
+    var live=view==='groups'?null:guideAt(item,guideNow());
     var signature=live?JSON.stringify([live.programme&&[live.programme.title,live.programme.time,live.programme.description,Math.floor(live.programme.progress*100)],live.next.map(function(p){return [p.title,p.time];})]):'';
     if (key===lastGuide&&signature===lastGuideSignature) return;
     lastGuide=key;lastGuideSignature=signature; guide.textContent='';
     function add(tag,cls,value) {var el=document.createElement(tag);el.className=cls;el.textContent=value;guide.appendChild(el);}
     add('h2','guide-title',item.name);
-    if(mode==='groups'){
+    if(view==='groups'){
       add('p','muted',item.channels.length+' каналов');
       if(item.id==='favorites')add('p','guide-hint','Добавляйте каналы во время просмотра: ↓, затем OK.');
       if(item.art){var art=document.createElement('img');art.className='genre-art';art.src=item.art;art.alt='';guide.appendChild(art);}
@@ -230,26 +356,40 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function render(state) {
     selected=state.selected; lastOffset=state.offset;
+    var view=listMode(), now=guideNow();
+    if(overlayOpen)paintOverlayAxis(now);
     var first=Math.max(0,Math.floor(state.offset)-1);
     var end=Math.min(entries.length,first+slots.length);
     $('counter').textContent=entries.length?(selected+1)+' / '+entries.length:'0 / 0';
     for(var i=0;i<slots.length;i++){
       var slot=slots[i], index=first+((i-first%slots.length+slots.length)%slots.length), item=index<end?entries[index]:null;
       slot.el.hidden=!item; if(!item)continue;
+      slot.identity.hidden=!overlayOpen;slot.timeline.hidden=!overlayOpen;
       slot.el.style.transform='translate3d(0,'+((index-state.offset)*rowHeight)+'px,0)';
-      slot.el.className='channel'+(index===selected?' active':'');
+      var current=overlayOpen&&playing&&item.id===playing.id;
+      slot.el.className='channel'+(index===selected?' active':'')+(current?' playing':'');
+      if(overlayOpen){
+        slot.el.setAttribute('role','option');slot.el.setAttribute('aria-selected',String(index===selected));
+        if(current)slot.el.setAttribute('aria-current','true');else slot.el.removeAttribute('aria-current');
+        if(index===selected)list.setAttribute('aria-activedescendant',slot.el.id);
+      }
       slot.el.dataset.index=index;
-      var key=mode+'|'+(item.id||item.name)+'|'+(item.favorite?'1':'0')+'|'+(mode==='groups'?item.channels.length:'');
+      var key=view+'|'+(item.id||item.name)+'|'+(item.favorite?'1':'0')+'|'+(view==='groups'?item.channels.length:'');
       if(slot.key!==key){
         slot.key=key;
-        slot.number.textContent=mode==='channels'?String(item.number||index+1):String(index+1);
+        slot.number.textContent=view==='channels'?String(item.number||index+1):String(index+1);
         slot.title.textContent=(item.favorite?'★ ':'')+item.name;
-        if(mode==='groups')slot.sub.textContent=item.channels.length+' каналов';
-        var artwork=mode==='groups'?item.art:item.logo;
+        if(view==='groups')slot.sub.textContent=item.channels.length+' каналов';
+        var artwork=view==='groups'?item.art:item.logo;
         if(artwork){slot.logo.hidden=false;slot.logo.src=artwork;}else{slot.logo.hidden=true;slot.logo.removeAttribute('src');}
       }
-      var p=mode==='channels'?guideAt(item,guideNow()).programme:null;
-      if(mode==='channels'){
+      if(overlayOpen){
+        if(slot.overlayNumber.textContent!==slot.number.textContent)slot.overlayNumber.textContent=slot.number.textContent;
+        if(slot.overlayName.textContent!==slot.title.textContent)slot.overlayName.textContent=slot.title.textContent;
+        paintTimeline(slot,item,now);
+      }
+      var p=view==='channels'?guideAt(item,now).programme:null;
+      if(view==='channels'){
         var label=p?p.title:'Нет данных EPG';
         if(slot.sub.textContent!==label)slot.sub.textContent=label;
       }
@@ -257,13 +397,14 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       if(slot.track.hidden!==hidden)slot.track.hidden=hidden;
       if(slot.progress.style.width!==width)slot.progress.style.width=width;
     }
+    if(overlayOpen&&!entries.length)list.removeAttribute('aria-activedescendant');
     // Expensive description updates wait until hold ends; selection itself moves every frame.
     if (!held || !lastGuide) setGuide(entries[selected]);
   }
   function loop(now) {
-    if (mode==='groups'||mode==='channels'){
+    if (mode==='groups'||mode==='channels'||overlayOpen){
       if(held && now-lastKey>750) stopHold();
-      if(scroll){var state=scroll.frame(now);if(state.moving||lastOffset!==state.offset||selected!==state.selected||!lastGuide||lastGuide!==mode+'|'+((entries[state.selected]||{}).id||(entries[state.selected]||{}).name))render(state);}
+      if(scroll){var state=scroll.frame(now);if(state.moving||lastOffset!==state.offset||selected!==state.selected||!lastGuide||lastGuide!==listMode()+'|'+((entries[state.selected]||{}).id||(entries[state.selected]||{}).name))render(state);}
     }
     raf=requestAnimationFrame(loop);
   }
@@ -419,7 +560,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     if(document.activeElement===$('info-favorite'))$('info-favorite').blur();
   }
   function openInfo() {
-    if(!playing||infoOpen||stream&&stream.failed)return;
+    if(!playing||infoOpen||overlayOpen||stream&&stream.failed)return;
     infoOpen=true;clearTimeout(barTimer);$('playerbar').hidden=true;
     $('player-info').hidden=false;paintInfo();$('info-favorite').focus();
     var serial=++infoSerial, id=playing.id;
@@ -440,6 +581,10 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       if(infoOpen&&stream===attempt&&infoSerial===serial)status(e.message);
     }).then(function(){
       favoritePending=false;if(infoOpen){paintInfo();$('info-favorite').focus();}
+      if(overlayOpen&&!overlayTuning){
+        var overlayId=entries[selected]&&entries[selected].id;
+        paintList('channels',Math.min(selected,Math.max(0,channelEntries().length-1)),overlayId);
+      }
       if(mode==='channels'||mode==='groups'){
         var selectedId=entries[selected]&&entries[selected].id;
         if(mode==='channels'&&!searchResults&&groups[groupIndex]&&groups[groupIndex].id==='favorites'){
@@ -473,7 +618,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     clearTimeout(attempt.timer);
     attempt.failed=true;
     releaseVideo();
-    closeInfo();
+    closeOverlay();closeInfo();
     var retry=$('play-retry');
     retry.textContent='Повторить';
     retry.hidden=false;
@@ -543,7 +688,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function returnToChannels(){
     if(mode!=='player')return;
-    playSerial++;stopHold();closeInfo();status('');
+    playSerial++;closeOverlay();stopHold();closeInfo();status('');
     hiddenPlayer=false;blurredPlayer=null;
     var id=playing&&playing.id;
     stopPlayback();var next=channelEntries();playing=null;
@@ -553,6 +698,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   function back(){
     playSerial++; stopHold();
     if(infoOpen){closeInfo();return;}
+    if(overlayOpen){closeOverlay();return;}
     if(headerIndex>=0){leaveHeader();return;}
     status('');
     if(mode==='player')returnToChannels();
@@ -569,6 +715,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     }else if(canExit)history.back();
   });
   $('back').addEventListener('click',back);
+  $('overlay-close').addEventListener('click',closeOverlay);
   $('play-retry').addEventListener('click',retryPlayback);
   $('info-favorite').addEventListener('click',changeFavorite);
   $('search-open').addEventListener('click',openSearch);
@@ -645,6 +792,23 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       }
       return;
     }
+    if(overlayOpen){
+      if(isBack){e.preventDefault();if(!e.repeat)back();return;}
+      if(key==='Enter'||code===13){
+        e.preventDefault();
+        if(!e.repeat){if(document.activeElement===$('overlay-close'))closeOverlay();else tuneOverlay();}
+        return;
+      }
+      if(key==='ArrowUp'||key==='ArrowDown'||code===38||code===40){
+        e.preventDefault();if(overlayTuning)return;
+        if(document.activeElement===$('overlay-close'))list.focus();
+        var overlayDir=(key==='ArrowUp'||code===38)?-1:1;
+        lastKey=performance.now();if(held!==overlayDir){held=overlayDir;scroll.down(overlayDir,lastKey);}
+        return;
+      }
+      if(key==='ArrowLeft'||key==='ArrowRight'||code===37||code===39)e.preventDefault();
+      return;
+    }
     if(mode==='player'&&stream&&stream.failed&&(key==='ArrowLeft'||key==='ArrowRight'||code===37||code===39)){
       e.preventDefault();
       $(key==='ArrowLeft'||code===37?'play-retry':'back').focus();
@@ -656,8 +820,9 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     }else if(key==='Enter'||code===13){
       e.preventDefault();if(e.repeat)return;
       if(mode==='player'&&infoOpen)changeFavorite();
-      else if(mode==='player'&&stream&&stream.failed&&document.activeElement!==$('back'))retryPlayback();
-      else if(mode==='player')back();
+      else if(mode==='player'&&document.activeElement===$('back')&&!$('playerbar').hidden)back();
+      else if(mode==='player'&&stream&&stream.failed)retryPlayback();
+      else if(mode==='player')openOverlay();
       else activate();
     }else if(isBack&&(hasInnerView()||launchedFromMsx)){
       e.preventDefault();if(!e.repeat)back();
@@ -667,6 +832,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   window.addEventListener('blur',function(){
     stopHold();
     if(mode==='player'){
+      cancelOverlayTune();
       blurredPlayer={stream:stream,time:Date.now(),paused:!!(stream&&stream.advanced&&!stream.failed&&video.paused)};
       clearRetryCountdown(stream);
       if(stream&&stream.failed)$('play-retry').textContent='Повторить';
@@ -689,7 +855,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   });
   document.addEventListener('visibilitychange',function(){
     if(document.hidden){
-      stopHold();hiddenPlayer=mode==='player';clearRetryCountdown(stream);
+      stopHold();hiddenPlayer=mode==='player';cancelOverlayTune();clearRetryCountdown(stream);
       if(mode==='channels'){playSerial++;status('');}
     }
     else{
@@ -698,7 +864,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     }
     watchPlayback();
   });
-  window.addEventListener('resize',function(){measure();if(scroll&&(mode==='groups'||mode==='channels'))render(scroll.frame(performance.now()));});
+  window.addEventListener('resize',function(){measure();if(scroll&&(mode==='groups'||mode==='channels'||overlayOpen))render(scroll.frame(performance.now()));});
   buildSlots();load();setInterval(guideTick,5000);raf=requestAnimationFrame(loop);
 }
 
@@ -710,7 +876,7 @@ export function webTvClientScript(startupTimeoutSeconds=60) {
 
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+','+(seconds*1000)+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0902"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div></section><aside id="guide"></aside></div><footer>↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0905"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0905"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span><button id="overlay-close" hidden type="button" aria-label="Закрыть список">×</button></div><div id="overlay-axis" hidden><span class="overlay-axis-left">Канал</span><div id="overlay-axis-ticks"><span id="overlay-axis-now" aria-hidden="true"><span class="now-label">Сейчас</span></span></div></div><div class="columns"><div id="overlay-now-line" hidden aria-hidden="true"></div><section id="list" aria-label="Каналы"><div id="rows"></div><p id="overlay-empty" hidden>Нет каналов в этой категории.</p></section><aside id="guide"></aside></div><footer id="browse-hint">↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer><footer id="overlay-hint" hidden>↑ ↓ Каналы · OK Переключить · Back Закрыть</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0910"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -771,6 +937,43 @@ button:focus,input:focus{outline:2px solid ${theme.accent}}
 .upcoming-time{display:inline-block;color:${theme.accent};margin-right:.8em;font-size:.9em}
 footer{color:${theme.muted};padding-top:1vh;font-size:.7em}
 #player{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;background:#000}
+/* Keep the real video under the channel panel; use translucent surfaces,
+   not opacity on text, and leave the right side of the picture unobstructed. */
+#browser.player-overlay{position:fixed;z-index:3;left:0;top:0;bottom:0;width:78vw;height:100%;padding:2vh 2vw;background:rgba(7,20,39,.52);text-shadow:0 1px 3px #000}
+.player-overlay .heading{height:9vh}
+.player-overlay .heading h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.15em}
+.player-overlay #counter{margin:0 1vw;color:#F1F5FA;white-space:nowrap}
+#overlay-close{font-size:1.1em;line-height:1;padding:.35em .6em;background:rgba(9,13,21,.65)}
+#overlay-axis{display:flex;height:5vh;align-items:stretch;color:#E2E8F0;font-size:.73em}
+.overlay-axis-left{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;font-weight:bold}
+#overlay-axis-ticks{flex:1;position:relative;min-width:0}
+.axis-tick{position:absolute;top:48%;transform:translateX(-50%);white-space:nowrap;z-index:2}
+.axis-tick.first{transform:none}
+.axis-tick.last{transform:translateX(-100%)}
+#overlay-axis-now,#overlay-now-line{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-1px);background:#FFD38A;pointer-events:none}
+#overlay-axis-now{z-index:3}
+.now-label{position:absolute;top:0;left:0;transform:translateX(-50%);white-space:nowrap;font-size:.84em;color:#FFD38A;font-weight:bold;background:rgba(7,20,39,.65);padding:0 .25em}
+#overlay-now-line{z-index:2}
+.player-overlay .columns{height:73vh}
+.player-overlay #list{width:100%;outline:none}
+.player-overlay #guide{display:none}
+.player-overlay .channel{background:rgba(24,43,65,.38);border:0;border-radius:4px;padding:0}
+.player-overlay .channel.active{background:rgba(22,79,79,.62);box-shadow:inset 0 0 0 2px ${theme.accent}}
+.player-overlay .channel > .number,.player-overlay .channel > .logo,.player-overlay .channel > .label{display:none!important}
+.overlay-channel{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;min-width:0;height:100%;border-right:1px solid rgba(226,232,240,.3)}
+.overlay-number{width:2.2em;flex-shrink:0;text-align:center;color:#E2E8F0;font-size:.78em}
+.overlay-channel-name{margin-left:.35vw;font-size:.87em;font-weight:bold;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.player-overlay .channel.playing .overlay-number{color:${theme.accent};font-weight:bold}
+.player-overlay .channel.playing .overlay-number:before{content:'● ';font-size:.65em}
+.timeline{position:relative;flex:1;min-width:0;height:100%;background-image:linear-gradient(to right,rgba(226,232,240,.16) 1px,transparent 1px);background-size:16.6666667% 100%}
+.programme-cell{position:absolute;top:4px;bottom:4px;padding:0;overflow:hidden;background:rgba(7,21,40,.34);border-right:1px solid rgba(226,232,240,.35);display:flex;align-items:center;color:#F1F5FA;font-size:.76em;min-width:0}
+.programme-cell.current{background:rgba(12,86,86,.74);font-weight:bold}
+.programme-cell.untimed{color:#E2E8F0;background:rgba(9,13,21,.25);border-right:0}
+.programme-cell span{padding:0 .4vw;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2;max-height:2.4em;word-break:break-word}
+#overlay-hint{color:#E2E8F0}
+#overlay-empty{position:absolute;top:0;left:0;padding:1em;font-size:.85em;color:#F1F5FA}
+@media (max-aspect-ratio:1/1){#browser.player-overlay{width:88vw;font-size:3.3vw}.player-overlay .heading{height:8vh}}
+
 video{width:100%;height:100%;object-fit:fill}
 .playerbar{position:absolute;bottom:0;left:0;right:0;min-height:20vh;padding:2.5em 4vw 1em;display:flex;align-items:flex-end;justify-content:space-between;background:transparent url('/msx/art/live-shade.png') center bottom/100% 100% no-repeat}
 .player-details{min-width:0;max-width:75%}
