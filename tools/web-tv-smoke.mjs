@@ -473,6 +473,13 @@ async function checkLiveChannelOverlay() {
     const second={id:'2'.repeat(32),number:2,name:'Second Channel',
       programme:p('Second programme',5,45),next:[p('Second next',45,90,'DO NOT SHOW UPCOMING DESCRIPTION')]};
     catalog.groups[1].channels.push(second);
+    // Synthetic channels populate the visible rows; the preview has no real channels or stream data.
+    for(let i=3;i<=8;i++){
+      catalog.groups[1].channels.push({id:String(i).repeat(32),number:i,name:
+        ['Киноклассика','Путешествия','Документальное','Музыка','Семейный','Культура'][i-3],
+        programme:p(['Утренний эфир','Города мира','Дикая природа','Концерт','Приключения','Истории искусства'][i-3],-10,30+i*3),
+        next:[p('Следующая программа',30+i*3,90+i*3),p('Вечернее кино',90+i*3,180)]});
+    }
     let catalogRequests=0,infoRequests=0;
     await page.route('**/msx/web-tv/catalog',r=>{catalogRequests++;return r.fulfill({json:catalog});});
     await page.route('**/msx/web-tv/info/*',r=>{infoRequests++;return r.fulfill({json:first});});
@@ -534,6 +541,14 @@ async function checkLiveChannelOverlay() {
       assert.match(alpha,/^rgba\(.+, 0\.\d+\)$/);
       const bounds=await overlay.boundingBox();
       assert.ok(bounds.width>300&&bounds.width<page.viewportSize().width*.8,'picture must stay visible beside the panel');
+      if(process.env.TV_OVERLAY_SCREENSHOT_PATH){
+        // Stub video is intentionally synthetic: this proves the live UI composition without sharing TV content.
+        await video.evaluate(el=>{
+          el.style.background='radial-gradient(ellipse at 75% 22%, #fcdfab 0%, transparent 28%), linear-gradient(152deg, transparent 53%, #124b58 53.1%, #143b46 70%, transparent 70.1%), linear-gradient(25deg,#142c40 15%,#4a7882 35%,#b5d4cb 59%,#638eac 90%)';
+        });
+        await page.screenshot({path:process.env.TV_OVERLAY_SCREENSHOT_PATH});
+        await video.evaluate(el=>{el.style.background='';});
+      }
       await page.keyboard.press('ArrowUp');
       assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel','first row stays in overlay');
       await page.keyboard.press('ArrowDown');
