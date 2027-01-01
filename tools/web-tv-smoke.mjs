@@ -81,7 +81,7 @@ async function checkLegacyWebApi() {
     await page.locator('#info-favorite[aria-pressed="true"]').waitFor();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Enter');
-    await page.locator('#list .channel.active').getByText(/Test Channel/).waitFor();
+    await page.locator('#list .channel.active .overlay-channel-name').filter({hasText:/Test Channel/}).waitFor({state:'visible'});
   });
 }
 
@@ -537,7 +537,7 @@ async function checkLiveChannelOverlay() {
       await page.keyboard.press('ArrowUp');
       assert.equal(await active.locator('.overlay-channel-name').innerText(),'Test Channel','first row stays in overlay');
       await page.keyboard.press('ArrowDown');
-      await active.getByText('Second Channel',{exact:true}).waitFor();
+      await active.locator('.overlay-channel-name').filter({hasText:'Second Channel'}).waitFor({state:'visible'});
       assert.deepEqual(await active.locator('.timeline .programme-cell:visible').allTextContents(),['Second programme','Second next']);
       assert.equal(await active.locator('.timeline .current').innerText(),'Second programme');
       assert.equal(await active.getAttribute('aria-current'),null);
@@ -563,7 +563,7 @@ async function checkLiveChannelOverlay() {
 
       await page.keyboard.press('Enter');
       await page.keyboard.press('ArrowDown');
-      await active.getByText('Second Channel',{exact:true}).waitFor();
+      await active.locator('.overlay-channel-name').filter({hasText:'Second Channel'}).waitFor({state:'visible'});
       hold=true;
       const requested=page.waitForRequest(r=>r.url().endsWith('/play/'+second.id));
       await page.keyboard.press('Enter');await requested;
@@ -576,9 +576,9 @@ async function checkLiveChannelOverlay() {
       await page.waitForTimeout(100);
       assert.deepEqual(await state(),{...before,time:21},'cancelled late tune may not replace playback');
       await page.keyboard.press('Enter');
-      await active.getByText('Test Channel',{exact:true}).waitFor();
+      await active.locator('.overlay-channel-name').filter({hasText:'Test Channel'}).waitFor({state:'visible'});
       await page.keyboard.press('ArrowDown');
-      await active.getByText('Second Channel',{exact:true}).waitFor();
+      await active.locator('.overlay-channel-name').filter({hasText:'Second Channel'}).waitFor({state:'visible'});
       await page.keyboard.press('Enter');
       await overlay.waitFor({state:'hidden'});
       await page.locator('#player-title').getByText('Second Channel',{exact:true}).waitFor();

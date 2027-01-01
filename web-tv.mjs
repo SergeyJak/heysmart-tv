@@ -55,6 +55,8 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   var barTimer = 0, playing = null, infoOpen = false, favoritePending = false, infoSerial = 0;
   var stream = null, hiddenPlayer=false, blurredPlayer=null;
   var overlayOpen=false, overlayTuning=false;
+  var overlayTick=30*60000, overlayHorizon=6*overlayTick, axisStart=NaN, axisMarker=-1, axisFormat;
+  try {axisFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Riga',hour:'2-digit',minute:'2-digit',hour12:false});} catch(e) {}
   var guideOffset=0, nextGuideRefresh=Infinity, guideRefreshing=false, lastGuideSignature='';
   function guideNow(){return Date.now()+guideOffset;}
   function syncGuideClock(timestamp,startedAt){
@@ -190,7 +192,8 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   function openOverlay(){
     if(mode!=='player'||!playing||overlayOpen||!stream||stream.failed)return;
     stopHold();closeInfo();clearTimeout(barTimer);$('playerbar').hidden=true;
-    overlayOpen=true;overlayTuning=false;
+    overlayOpen=true;overlayTuning=false;axisStart=NaN;axisMarker=-1;
+    $('overlay-axis').hidden=false;$('overlay-now-line').hidden=false;
     $('browser').className='channel-mode player-overlay';$('browser').hidden=false;
     $('overlay-close').hidden=false;$('browse-hint').hidden=true;$('overlay-hint').hidden=false;
     list.setAttribute('role','listbox');list.setAttribute('tabindex','-1');
@@ -206,6 +209,7 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
     cancelOverlayTune();stopHold();overlayOpen=false;
     $('browser').hidden=true;$('browser').className='channel-mode';
     $('overlay-close').hidden=true;$('overlay-empty').hidden=true;
+    $('overlay-axis').hidden=true;$('overlay-now-line').hidden=true;
     $('overlay-hint').hidden=true;$('browse-hint').hidden=false;
     list.removeAttribute('role');list.removeAttribute('tabindex');list.removeAttribute('aria-activedescendant');
     if(document.activeElement===list||document.activeElement===$('overlay-close'))document.activeElement.blur();
@@ -248,15 +252,81 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
       var track=document.createElement('div'); track.className='track';
       var progress=document.createElement('div'); progress.className='progress'; track.appendChild(progress);
       body.appendChild(title); body.appendChild(sub); body.appendChild(track);
-      el.appendChild(number); el.appendChild(logo); el.appendChild(body); layer.appendChild(el);
-      var slot={el:el,number:number,logo:logo,title:title,sub:sub,track:track,progress:progress,index:-1,key:''};
+      el.appendChild(number); el.appendChild(logo); el.appendChild(body);
+      var identity=document.createElement('div');identity.className='overlay-channel';identity.hidden=true;
+      var overlayNumber=document.createElement('span');overlayNumber.className='overlay-number';
+      var overlayName=document.createElement('span');overlayName.className='overlay-channel-name';
+      identity.appendChild(overlayNumber);identity.appendChild(overlayName);el.appendChild(identity);
+      var timeline=document.createElement('div');timeline.className='timeline';timeline.hidden=true;
+      var cells=[];
+      for(var j=0;j<6;j++){
+        var cell=document.createElement('div');cell.className='programme-cell';cell.hidden=true;
+        var cellTitle=document.createElement('span');cell.appendChild(cellTitle);timeline.appendChild(cell);
+        cells.push({el:cell,title:cellTitle});
+      }
+      el.appendChild(timeline);layer.appendChild(el);
+      var slot={el:el,number:number,logo:logo,title:title,sub:sub,track:track,progress:progress,index:-1,key:'',
+        identity:identity,overlayNumber:overlayNumber,overlayName:overlayName,timeline:timeline,cells:cells,timelineKey:''};
       logo.addEventListener('error',function(){this.hidden=true;});
       el.addEventListener('click',function(){var index=Number(this.dataset.index); if(overlayTuning||!Number.isInteger(index)||!entries[index])return; scroll.jump(index); selected=index; if(overlayOpen)tuneOverlay();else activate();});
       slots.push(slot);
     }
   }
+  function formatAxisTime(ms){
+    var date=new Date(ms);
+    if(axisFormat)return axisFormat.format(date);
+    return ('0'+date.getHours()).slice(-2)+':'+('0'+date.getMinutes()).slice(-2);
+  }
+  function paintOverlayAxis(now){
+    var start=Math.floor(now/overlayTick)*overlayTick;
+    if(start!==axisStart){
+      axisStart=start;
+      var ticks=$('overlay-axis-ticks'),old=ticks.querySelectorAll('.axis-tick');
+      for(var i=0;i<old.length;i++)ticks.removeChild(old[i]);
+      for(var j=0;j<=6;j++){
+        var tick=document.createElement('span');tick.className='axis-tick'+(j===0?' first':j===6?' last':'');
+        tick.style.left=(j/6*100)+'%';tick.textContent=formatAxisTime(start+j*overlayTick);ticks.appendChild(tick);
+      }
+    }
+    var marker=(now-axisStart)/overlayHorizon;
+    if(marker!==axisMarker){
+      axisMarker=marker;
+      $('overlay-axis-now').style.left=(100*marker)+'%';
+      $('overlay-now-line').style.left=(24+76*marker)+'%';
+    }
+  }
+  function paintTimeline(slot,item,now){
+    var end=axisStart+overlayHorizon;
+    var schedule=(item.programme?[item.programme]:[]).concat(item.next||[]).filter(function(p){
+      return typeof p.start==='number'&&typeof p.stop==='number'&&isFinite(p.start)&&isFinite(p.stop)
+        &&p.stop>now&&p.stop>p.start&&p.start<end;
+    }).sort(function(a,b){return a.start-b.start;});
+    var blocks=[],previousEnd=axisStart;
+    schedule.forEach(function(p){
+      var left=Math.max(axisStart,p.start,previousEnd),right=Math.min(end,p.stop);
+      if(right<=left||blocks.length>=slot.cells.length)return;
+      blocks.push({title:p.title||'Без названия',left:(left-axisStart)/overlayHorizon*100,
+        width:(right-left)/overlayHorizon*100,current:p.start<=now&&now<p.stop,untimed:false});
+      previousEnd=right;
+    });
+    if(!blocks.length){
+      var p=guideAt(item,now).programme;
+      blocks.push({title:p?p.title:'Нет данных EPG',left:0,width:100,current:false,untimed:true});
+    }
+    var key=JSON.stringify(blocks);
+    if(key===slot.timelineKey)return;
+    slot.timelineKey=key;
+    slot.cells.forEach(function(cell,i){
+      var block=blocks[i];cell.el.hidden=!block;
+      if(!block){cell.title.textContent='';cell.el.removeAttribute('title');return;}
+      cell.el.className='programme-cell'+(block.current?' current':'')+(block.untimed?' untimed':'');
+      cell.el.style.left=block.left+'%';cell.el.style.width=block.width+'%';
+      cell.title.textContent=block.title;cell.el.title=block.title;
+    });
+  }
   function setGuide(item) {
     var view=listMode();
+    if(overlayOpen){lastGuide=view+'|'+(item&&(item.id||item.name));return;}
     if (!item) {lastGuide=view+'|undefined';guide.textContent=searchResults?'Ничего не найдено':'Нет каналов. Добавляйте любимые каналы из меню просмотра.';return;}
     var key=view+'|'+(item.id||item.name);
     var live=view==='groups'?null:guideAt(item,guideNow());
@@ -283,13 +353,15 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
   }
   function render(state) {
     selected=state.selected; lastOffset=state.offset;
-    var view=listMode();
+    var view=listMode(), now=guideNow();
+    if(overlayOpen)paintOverlayAxis(now);
     var first=Math.max(0,Math.floor(state.offset)-1);
     var end=Math.min(entries.length,first+slots.length);
     $('counter').textContent=entries.length?(selected+1)+' / '+entries.length:'0 / 0';
     for(var i=0;i<slots.length;i++){
       var slot=slots[i], index=first+((i-first%slots.length+slots.length)%slots.length), item=index<end?entries[index]:null;
       slot.el.hidden=!item; if(!item)continue;
+      slot.identity.hidden=!overlayOpen;slot.timeline.hidden=!overlayOpen;
       slot.el.style.transform='translate3d(0,'+((index-state.offset)*rowHeight)+'px,0)';
       var current=overlayOpen&&playing&&item.id===playing.id;
       slot.el.className='channel'+(index===selected?' active':'')+(current?' playing':'');
@@ -308,7 +380,12 @@ function client(createScroll, searchWebChannels, keyboardColumn, sortWebChannels
         var artwork=view==='groups'?item.art:item.logo;
         if(artwork){slot.logo.hidden=false;slot.logo.src=artwork;}else{slot.logo.hidden=true;slot.logo.removeAttribute('src');}
       }
-      var p=view==='channels'?guideAt(item,guideNow()).programme:null;
+      if(overlayOpen){
+        if(slot.overlayNumber.textContent!==slot.number.textContent)slot.overlayNumber.textContent=slot.number.textContent;
+        if(slot.overlayName.textContent!==slot.title.textContent)slot.overlayName.textContent=slot.title.textContent;
+        paintTimeline(slot,item,now);
+      }
+      var p=view==='channels'?guideAt(item,now).programme:null;
       if(view==='channels'){
         var label=p?p.title:'Нет данных EPG';
         if(slot.sub.textContent!==label)slot.sub.textContent=label;
@@ -791,7 +868,7 @@ export function webTvClientScript(startupTimeoutSeconds=60) {
 
   return '('+client.toString()+')('+createScroll.toString()+','+searchWebChannels.toString()+','+keyboardColumn.toString()+','+sortWebChannels.toString()+','+(seconds*1000)+');';
 }
-export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0903"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span><button id="overlay-close" hidden type="button" aria-label="Закрыть список">×</button></div><div class="columns"><section id="list" aria-label="Каналы"><div id="rows"></div><p id="overlay-empty" hidden>Нет каналов в этой категории.</p></section><aside id="guide"></aside></div><footer id="browse-hint">↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer><footer id="overlay-hint" hidden>↑ ↓ Каналы · OK Переключить · Back Закрыть</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0906"></script></body></html>';
+export const webTvHtml = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HeySmart TV</title><link rel="stylesheet" href="/msx/web-tv/style.css?v=0904"></head><body><header><strong>HeySmart TV</strong><span class="brand-caption">MIDNIGHT · LIVE TV</span><div id="sort-controls" role="group" aria-label="Сортировка каналов" hidden><button id="sort-recent" class="sort-button" type="button" aria-pressed="true" aria-label="По умолчанию: недавно просмотренные"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>Недавние</button><button id="sort-alpha" class="sort-button" type="button" aria-pressed="false" aria-label="По алфавиту">А–Я</button><button id="sort-number" class="sort-button" type="button" aria-pressed="false" aria-label="По номеру">№</button></div><button id="search-open" hidden type="button" aria-label="Поиск каналов"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Поиск</span></button></header><main id="loading" role="status"><div><p id="loading-message">Загрузка телевидения…</p><button id="loading-retry" hidden>Повторить / OK</button></div></main><main id="login" hidden><form id="login-form"><h1>Войти в профиль</h1><input id="code" type="password" readonly tabindex="-1" aria-label="12-значный код" placeholder="12-значный код"><div id="login-keys" aria-label="Цифровая клавиатура"><button type="button" data-login-key="1">1</button><button type="button" data-login-key="2">2</button><button type="button" data-login-key="3">3</button><button type="button" data-login-key="4">4</button><button type="button" data-login-key="5">5</button><button type="button" data-login-key="6">6</button><button type="button" data-login-key="7">7</button><button type="button" data-login-key="8">8</button><button type="button" data-login-key="9">9</button><button type="button" data-login-key="delete" aria-label="Удалить цифру">⌫</button><button type="button" data-login-key="0">0</button><button type="button" data-login-key="submit" id="login-submit">Войти</button></div><p class="login-hint">Стрелки · OK · Цифры на пульте</p></form></main><main id="browser" hidden><div class="heading"><h1 id="heading"></h1><span id="counter"></span><button id="overlay-close" hidden type="button" aria-label="Закрыть список">×</button></div><div id="overlay-axis" hidden><span class="overlay-axis-left">Канал</span><div id="overlay-axis-ticks"><span id="overlay-axis-now" aria-hidden="true"></span></div></div><div class="columns"><div id="overlay-now-line" hidden aria-hidden="true"></div><section id="list" aria-label="Каналы"><div id="rows"></div><p id="overlay-empty" hidden>Нет каналов в этой категории.</p></section><aside id="guide"></aside></div><footer id="browse-hint">↑ ↓ Удерживайте для ускорения · ↑ с первой строки: меню · ← Категории · OK Выбрать · Back Назад</footer><footer id="overlay-hint" hidden>↑ ↓ Каналы · OK Переключить · Back Закрыть</footer></main><main id="search-screen" hidden><div class="heading"><h1>Поиск каналов</h1><span id="search-count"></span></div><div id="search-query"></div><div class="search-columns"><section id="search-keys" aria-label="Клавиатура"></section><aside id="search-preview" aria-label="Результаты поиска"></aside></div><footer>Стрелки · OK Выбрать · → Результаты · Back Назад</footer></main><main id="player" hidden><video id="video" playsinline controls></video><div class="playerbar" id="playerbar" hidden><div class="player-details"><div class="accent">ПРЯМОЙ ЭФИР</div><strong id="player-title"></strong><div id="player-programme"></div></div><div class="player-actions"><button id="play-retry" type="button" hidden>Повторить</button><button id="back" type="button">Каналы</button></div></div><section id="player-info" hidden aria-label="Информация о канале"><div id="info-time" class="accent"></div><h2 id="info-channel"></h2><h3 id="info-programme"></h3><p id="info-description"></p><button id="info-favorite" aria-pressed="false">☆ Добавить в избранное</button><div class="info-hint">OK · Избранное &nbsp; ↑ / Back · Закрыть</div></section></main><div id="status" role="status"></div><script src="/msx/web-tv/client.js?v=0907"></script></body></html>';
 export const webTvCss = `
 html,body{margin:0;height:100%;overflow:hidden;background:${theme.background} url('/msx/art/midnight.png?v=1') center center/100% 100% no-repeat;color:#F1F5FA;font:20px Arial,sans-serif;font-size:1.8vw}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -854,21 +931,38 @@ footer{color:${theme.muted};padding-top:1vh;font-size:.7em}
 #player{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;background:#000}
 /* Keep the real video under the channel panel; use translucent surfaces,
    not opacity on text, and leave the right side of the picture unobstructed. */
-#browser.player-overlay{position:fixed;z-index:3;left:0;top:0;bottom:0;width:52vw;height:100%;padding:2vh 2vw;background:rgba(9,13,21,.48);text-shadow:0 1px 3px #000}
+#browser.player-overlay{position:fixed;z-index:3;left:0;top:0;bottom:0;width:78vw;height:100%;padding:2vh 2vw;background:rgba(9,13,21,.48);text-shadow:0 1px 3px #000}
 .player-overlay .heading{height:9vh}
 .player-overlay .heading h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.15em}
 .player-overlay #counter{margin:0 1vw;color:#F1F5FA;white-space:nowrap}
 #overlay-close{font-size:1.1em;line-height:1;padding:.35em .6em;background:rgba(9,13,21,.65)}
-.player-overlay .columns{height:78vh}
+#overlay-axis{display:flex;height:5vh;align-items:stretch;color:#E2E8F0;font-size:.73em}
+.overlay-axis-left{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;font-weight:bold}
+#overlay-axis-ticks{flex:1;position:relative;min-width:0}
+.axis-tick{position:absolute;top:30%;transform:translateX(-50%);white-space:nowrap;z-index:2}
+.axis-tick.first{transform:none}
+.axis-tick.last{transform:translateX(-100%)}
+#overlay-axis-now,#overlay-now-line{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-1px);background:#FFD38A;pointer-events:none}
+#overlay-now-line{z-index:2}
+.player-overlay .columns{height:73vh}
 .player-overlay #list{width:100%;outline:none}
 .player-overlay #guide{display:none}
-.player-overlay .channel{background:rgba(25,33,43,.62);border-color:rgba(9,13,21,.35)}
-.player-overlay .channel.active{background:rgba(22,69,63,.80);border-color:${theme.accent}}
-.player-overlay .channel.playing .number{color:${theme.accent};font-weight:bold}
-.player-overlay .channel.playing .number:before{content:'● ';font-size:.75em}
-.player-overlay .sub,.player-overlay .number,#overlay-hint{color:#E2E8F0}
+.player-overlay .channel{background:rgba(25,33,43,.48);border:0;border-radius:4px;padding:0}
+.player-overlay .channel.active{background:rgba(22,69,63,.68);box-shadow:inset 0 0 0 2px ${theme.accent}}
+.player-overlay .channel > .number,.player-overlay .channel > .logo,.player-overlay .channel > .label{display:none!important}
+.overlay-channel{width:24%;flex-shrink:0;display:flex;align-items:center;padding:0 .7vw;min-width:0;height:100%;gap:.35vw;border-right:1px solid rgba(226,232,240,.3)}
+.overlay-number{width:2.2em;flex-shrink:0;text-align:center;color:#E2E8F0;font-size:.78em}
+.overlay-channel-name{font-size:.87em;font-weight:bold;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.player-overlay .channel.playing .overlay-number{color:${theme.accent};font-weight:bold}
+.player-overlay .channel.playing .overlay-number:before{content:'● ';font-size:.65em}
+.timeline{position:relative;flex:1;min-width:0;height:100%;background-image:linear-gradient(to right,rgba(226,232,240,.16) 1px,transparent 1px);background-size:16.6666667% 100%}
+.programme-cell{position:absolute;top:4px;bottom:4px;padding:0 .4vw;overflow:hidden;background:rgba(9,13,21,.44);border-right:1px solid rgba(226,232,240,.35);display:flex;align-items:center;color:#F1F5FA;font-size:.76em;min-width:0}
+.programme-cell.current{background:rgba(22,69,63,.82);font-weight:bold}
+.programme-cell.untimed{color:#E2E8F0;background:rgba(9,13,21,.25);border-right:0}
+.programme-cell span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2;max-height:2.4em;word-break:break-word}
+#overlay-hint{color:#E2E8F0}
 #overlay-empty{position:absolute;top:0;left:0;padding:1em;font-size:.85em;color:#F1F5FA}
-@media (max-aspect-ratio:1/1){#browser.player-overlay{width:72vw;font-size:3.3vw}.player-overlay .heading{height:8vh}}
+@media (max-aspect-ratio:1/1){#browser.player-overlay{width:88vw;font-size:3.3vw}.player-overlay .heading{height:8vh}}
 
 video{width:100%;height:100%;object-fit:fill}
 .playerbar{position:absolute;bottom:0;left:0;right:0;min-height:20vh;padding:2.5em 4vw 1em;display:flex;align-items:flex-end;justify-content:space-between;background:transparent url('/msx/art/live-shade.png') center bottom/100% 100% no-repeat}
